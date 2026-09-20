@@ -29,9 +29,15 @@ import cloudinaryLoader from '@/lib/cloudinary-loader';
 // Higher-res, still-optimized variant for the fullscreen lightbox. The
 // lightbox renders its own <img> outside next/image, so it would
 // otherwise load the raw original. Reuse the Cloudinary loader to inject
-// f_auto,q_90,w_1600,c_limit (non-Cloudinary URLs pass through unchanged).
+// f_auto,q_75,w_1600,c_limit (non-Cloudinary URLs pass through unchanged).
+//
+// Quality dropped 90 -> 75 on 2026-09-20 for Cloudinary quota (137% over).
+// This is the single largest derived asset the public site requests, and
+// q_90 on a 1600px JPEG is well past the point of visible return — q_75
+// is the same value the loader uses for every other surface, so the
+// lightbox no longer generates a second, heavier derivative per photo.
 function hiResUrl(url: string): string {
-  return cloudinaryLoader({ src: url, width: 1600, quality: 90 });
+  return cloudinaryLoader({ src: url, width: 1600, quality: 75 });
 }
 
 // Spec table canonical order. Keys not in this list fall to the end in
@@ -131,7 +137,12 @@ function SimilarItemCard({ item }: { item: ShopItem }) {
           src={imageUrl}
           alt={f.itemName ?? 'Product image'}
           fill
-          sizes="(max-width: 768px) 50vw, 25vw"
+          // Similar-items grid: `grid-cols-2 md:grid-cols-4 gap-3 md:gap-4`,
+          // full width inside max-w-7xl. Measured 390->171, 1440->290. The old
+          // 50vw/25vw ignored padding, gap and the 1280px container cap, so a
+          // 171px phone tile pulled w_640 and a 290px desktop tile pulled
+          // w_750. Both now land on the rung that actually fits.
+          sizes="(max-width: 767px) calc(50vw - 22px), (max-width: 1023px) calc(25vw - 24px), (max-width: 1279px) calc(25vw - 28px), 292px"
           className="object-cover group-hover:scale-105 transition-transform duration-300"
         />
         {item.is_sold && (
@@ -294,7 +305,21 @@ export default function ItemDetailClient({
                   }}
                   aria-label="Open full-screen photo viewer"
                   className="object-contain cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-yellow"
-                  sizes="(max-width: 768px) 100vw, 50vw"
+                  // LCP element. Single column until `lg`, then the left half
+                  // of `lg:grid-cols-2 gap-x-8 lg:gap-x-12`. Measured
+                  // 390->358, 768->720, 900->852, 1440->584.
+                  //
+                  // Two bugs in the old value. (a) 100vw on mobile ignored the
+                  // px-4 gutter, claiming 390px for a 358px box -- 780px at
+                  // DPR 2, one rung past w_750, so every phone downloaded
+                  // w_1080 for the largest image on the page. (b) the 768px
+                  // breakpoint is wrong in the other direction: the two-column
+                  // layout starts at `lg` (1024px), so between 769 and 1023px
+                  // the hero renders near-full-width (852px at 900px viewport)
+                  // while 50vw declared only 450px -- under-fetching the LCP
+                  // image. Fixing (b) costs one rung in that band; fixing (a)
+                  // saves one on the mobile traffic that dominates.
+                  sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1023px) calc(100vw - 48px), (max-width: 1279px) calc(50vw - 56px), 584px"
                   priority
                 />
               ) : (
@@ -531,7 +556,15 @@ export default function ItemDetailClient({
                         src={url}
                         alt={altTextFor(i)}
                         fill
-                        sizes="(max-width: 768px) 50vw, 25vw"
+                        // Photos grid: `grid-cols-2 md:grid-cols-4 gap-2`
+                        // nested INSIDE the details column, so from `lg` up it
+                        // is a quarter of a half-width column, not a quarter of
+                        // the viewport. Measured 390->175, 1440->140. Declaring
+                        // 25vw meant a 140px tile downloaded w_750 -- a 5.4x
+                        // linear over-fetch, the worst ratio on the site. Above
+                        // 768px the tile is never wider than ~175px, so a flat
+                        // 175px covers every desktop width on the right rung.
+                        sizes="(max-width: 767px) calc(50vw - 20px), 175px"
                         className="object-cover"
                       />
                     </button>

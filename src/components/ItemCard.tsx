@@ -69,7 +69,35 @@ export default function ItemCard({ item, priority = false }: { item: ShopItem; p
             alt={f.itemName ?? 'Product image'}
             fill
             className="object-cover group-hover:scale-105 transition-transform duration-300"
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+            // Grid is `grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4` inside
+            // `max-w-7xl px-4 sm:px-6 lg:px-8` (same on the homepage feed and
+            // /shop -- both render this through ShopClient).
+            //
+            // The old value declared plain viewport fractions (50/33/25vw),
+            // which ignore the container padding, the grid gap, AND the
+            // max-w-7xl cap. On a 390px phone that claimed 195px for a card
+            // that measures 169px -- and 195px lands just past the 192px
+            // ceiling of the 384 candidate at DPR 2, so every DPR-2 phone
+            // downloaded w_640 for a 169px slot. That single 3px overshoot is
+            // what made w_640 the top bandwidth consumer. Above 1280px the
+            // container stops growing but 25vw keeps climbing, so wide
+            // desktops were pulling w_750/w_1080 for a card fixed at 292px.
+            //
+            // These calc()s are the real column math, verified against
+            // measured widths: 390->169, 768->229, 1024->228, 1440->292.
+            //
+            // The -26px below 767px is -24px of gutter+gap MINUS the card's
+            // own 2px `border` (1px each side), which sits between the grid
+            // column and this image. The grid column is 171px at 390px wide
+            // but the image inside it is 169px. Declaring the column width
+            // rather than the image width put the requirement at 513px on a
+            // DPR-3 phone -- one pixel past the 512 rung, so iPhones fell
+            // back to w_640. Matching the render exactly lands them on w_512.
+            //
+            // Every clause here declares >= the true rendered width at every
+            // viewport in its range; under-declaring would select too small a
+            // candidate and render blurry.
+            sizes="(max-width: 767px) calc(50vw - 26px), (max-width: 1023px) calc(33.4vw - 27px), (max-width: 1279px) calc(25vw - 28px), 292px"
             priority={priority}
           />
           {/* Just Arrived badge */}

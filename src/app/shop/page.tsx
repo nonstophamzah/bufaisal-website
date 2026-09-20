@@ -7,6 +7,7 @@ import ShopClient from './shop-client';
 import { LOCAL_BUSINESS_SCHEMAS } from '@/lib/local-business-schema';
 import { resolvePublicItemFields } from '@/lib/resolve-public-item-fields';
 import { resolveItemImageUrl } from '@/lib/item-image';
+import cloudinaryLoader from '@/lib/cloudinary-loader';
 import { getEffectivePrice } from '@/lib/effective-fields';
 import { canonicalizeSearchTerm } from '@/lib/search-synonyms';
 import { sortByCategoryPriority, hasCategoryPriority } from '@/lib/category-sort';
@@ -288,7 +289,16 @@ export default async function ShopPage({ searchParams }: Props) {
                 name: f.itemName,
                 description: f.description || `Used ${f.itemName}`,
                 url: `https://bufaisal.ae/item/${item.id}`,
-                image: resolveItemImageUrl(item) ?? '',
+                // Crawler-fetched, so it was hitting /image/upload/ with no
+                // transformation segment and pulling the raw original for
+                // up to 10 items per category page. Same loader as
+                // next/image -> f_auto,q_75,w_1200,c_limit.
+                image: (() => {
+                  const raw = resolveItemImageUrl(item);
+                  return raw
+                    ? cloudinaryLoader({ src: raw, width: 1200, quality: 75 })
+                    : '';
+                })(),
                 brand: { '@type': 'Brand', name: f.brand || 'Bu Faisal' },
                 offers: {
                   '@type': 'Offer',

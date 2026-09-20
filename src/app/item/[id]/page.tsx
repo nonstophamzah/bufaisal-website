@@ -4,6 +4,7 @@ import { cache } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { ShopItem } from '@/lib/supabase';
 import { resolveItemImageUrl } from '@/lib/item-image';
+import cloudinaryLoader from '@/lib/cloudinary-loader';
 import { resolvePublicItemFields } from '@/lib/resolve-public-item-fields';
 import { augmentProductSchema } from '@/lib/augment-product-schema';
 import { fetchSimilarItems } from '@/lib/similar-items';
@@ -46,7 +47,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     f.seoDescription ||
     f.description ||
     `${f.itemName} available at Bu Faisal second-hand store in Ajman, UAE.`;
-  const image = resolveItemImageUrl(item);
+  // Social scrapers (WhatsApp, Facebook, Twitter/X, Slack) fetch og:image
+  // on every share AND on every unfurl refresh, and until 2026-09-20 this
+  // handed them the RAW Cloudinary original with no transformation
+  // segment at all -- a multi-megabyte phone photo, uncached at any
+  // derived size, billed on every fetch. Route it through the same loader
+  // next/image uses so the scraper gets f_auto,q_75,w_1200,c_limit. 1200
+  // matches the og:image width we declare below; c_limit means a smaller
+  // original is passed through untouched rather than upscaled.
+  const rawImage = resolveItemImageUrl(item);
+  const image = rawImage
+    ? cloudinaryLoader({ src: rawImage, width: 1200, quality: 75 })
+    : null;
 
   return {
     title,
@@ -67,6 +79,40 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     alternates: {
       canonical: `/item/${id}`,
     },
+  };
+}
+
+// Cloudinary quota (2026-09-20): `published_product_schema.image[]` is
+// populated at PUBLISH time by resolve-schema-images.ts, which substitutes
+// the raw `worker_photo_*` secure_urls verbatim -- i.e. /image/upload/ with
+// no transformation segment. Googlebot, Bingbot and every LLM crawler that
+// reads Product schema fetches those as full-size phone originals.
+//
+// This is a render-time rewrite rather than a change to
+// resolve-schema-images.ts for two reasons: that helper runs inside the
+// admin publish path (sacred), and changing it would only affect rows
+// published from now on, leaving every already-published row raw forever.
+//
+// It is deliberately NOT folded into augmentProductSchema() -- that helper
+// is locked non-destructive (fills gaps, never overwrites an existing key),
+// and this necessarily overwrites image[]. Kept as a separate named step so
+// that invariant still reads true.
+//
+// w_1200 is the floor Google recommends for Product image eligibility, and
+// c_limit means an original narrower than 1200px is passed through at its
+// native size rather than upscaled -- so this cannot shrink us below what
+// we serve today.
+function transformSchemaImages(
+  schema: Record<string, unknown> | null
+): Record<string, unknown> | null {
+  if (!schema || !Array.isArray(schema.image)) return schema;
+  return {
+    ...schema,
+    image: schema.image.map((url) =>
+      typeof url === 'string'
+        ? cloudinaryLoader({ src: url, width: 1200, quality: 75 })
+        : url
+    ),
   };
 }
 
@@ -100,12 +146,14 @@ export default async function ItemDetailPage({ params }: Props) {
   // pre-Phase-5 rows), the helper returns null and we skip the script tag.
   // Negotiable resolves via `admin_negotiable ?? worker_negotiable` per
   // the Phase 6A spec — the legacy `negotiable` mirror retires in Phase 6.5.
-  const productSchema = augmentProductSchema(f.productSchema, {
-    sku: item.ai_barcode_extracted,
-    url: canonicalUrl,
-    category: f.category,
-    negotiable: item.admin_negotiable ?? item.worker_negotiable,
-  });
+  const productSchema = transformSchemaImages(
+    augmentProductSchema(f.productSchema, {
+      sku: item.ai_barcode_extracted,
+      url: canonicalUrl,
+      category: f.category,
+      negotiable: item.admin_negotiable ?? item.worker_negotiable,
+    })
+  );
 
   // BreadcrumbList JSON-LD (unchanged shape from PR #12; Phase 6.4 only
   // fixes the position-4 leaf to flow through the resolver per

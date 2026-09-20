@@ -20,6 +20,26 @@ const nextConfig = {
     // <Image> calls that bypass our loader.
     loader: 'custom',
     loaderFile: './src/lib/cloudinary-loader.ts',
+    // Quota control (2026-09-20): Cloudinary was running 137% over plan.
+    // Next's DEFAULTS were in force here (deviceSizes up to 3840,
+    // imageSizes down to 16), and every entry in these arrays becomes a
+    // srcset candidate — i.e. a distinct Cloudinary derived asset that
+    // gets generated, stored and billed the first time any browser asks
+    // for it. The 1920/2048/3840 rungs existed purely for hi-DPI desktop
+    // and were by far the most expensive transformations we were paying
+    // for. Nothing on this site needs a >1200px delivery: the widest
+    // real slot is the /item/[id] hero at 50vw on desktop, and the
+    // lightbox asks for w_1600 explicitly through the loader (which
+    // bypasses these arrays entirely). Shrinking imageSizes to the two
+    // rungs the thumbnails actually land on cuts the long tail as well.
+    // c_limit means a capped width never upscales, so small originals
+    // are unaffected.
+    // 512 exists for DPR-3 phones: a 169px feed card needs 507 device px,
+    // which without this rung rounds up to w_640 (44,164 B vs 32,300 B on a
+    // representative asset -- 27% wasted). It sits in imageSizes rather than
+    // deviceSizes so it stays out of the `sizes`-less 100vw path.
+    imageSizes: [256, 384, 512],
+    deviceSizes: [640, 750, 1080, 1200],
     remotePatterns: [
       { protocol: 'https', hostname: 'res.cloudinary.com' },
       { protocol: 'https', hostname: '*.supabase.co' },

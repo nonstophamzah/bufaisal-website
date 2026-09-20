@@ -30,7 +30,16 @@ export default function CategoryCard({
           alt={name}
           fill
           className="object-cover group-hover:scale-105 transition-transform duration-300"
-          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+          // Grid is `grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6` -- ONE
+          // column on mobile, so the old 50vw under-declared by half (card
+          // measures 358px at a 390px viewport, 50vw claimed 195px).
+          //
+          // No Cloudinary impact either way: these are Unsplash category
+          // images, and cloudinary-loader.ts returns non-Cloudinary URLs
+          // unchanged, so every srcset candidate is the same URL and the
+          // browser fetches identical bytes whatever it picks. Corrected
+          // anyway so the value stops contradicting the layout.
+          sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1023px) calc(50vw - 36px), (max-width: 1279px) calc(33.34vw - 38px), 390px"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
         <div className="absolute bottom-0 left-0 right-0 p-3 sm:p-4">
