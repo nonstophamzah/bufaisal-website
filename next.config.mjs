@@ -122,11 +122,30 @@ const nextConfig = {
               // afterInteractive, injected client-side): a /g/collect request
               // must come back 204.
               "connect-src 'self' https://*.supabase.co https://*.supabase.in https://api.cloudinary.com https://*.google-analytics.com https://analytics.google.com https://www.google.com https://www.googletagmanager.com https://www.facebook.com https://sheets.googleapis.com https://*.clarity.ms",
-              "frame-src 'self' https://www.google.com https://maps.google.com",
+              // www.facebook.com is here for the Meta Pixel, not for embeds. fbevents
+              // 2.9.x delivers events by POSTing a form into a hidden facebook.com
+              // iframe, so the transport needs BOTH frame-src and form-action below.
+              "frame-src 'self' https://www.google.com https://maps.google.com https://www.facebook.com",
               "media-src 'self' blob:",
               "object-src 'none'",
               "base-uri 'self'",
-              "form-action 'self'",
+              // form-action is a deliberate, narrow exception for the Meta Pixel.
+              // fbevents picked the hidden-iframe form POST to
+              // https://www.facebook.com/tr/ as its transport, and with
+              // form-action 'self' every PageView was refused -- img-src and
+              // connect-src already allowed www.facebook.com, so the block was
+              // purely this directive. Observed 2026-11-07 alongside the GA4
+              // outage: fbq('track','PageView') fired, _fbp was set, and zero
+              // /tr requests left the page by any transport.
+              // Widening form-action means a script-injection could POST to
+              // facebook.com; scoped to that one host it leaks nothing a page
+              // already carrying the Pixel doesn't send there anyway. Do not
+              // widen it further, and never to a wildcard.
+              // Not allowlisted: the per-session random event endpoints Meta also
+              // attempts (mpc-prod-*.run.app, e5-*.ecs.*.on.aws) -- the hostnames
+              // are generated per session, so they cannot be allowlisted, and
+              // PageView does not need them.
+              "form-action 'self' https://www.facebook.com",
               "frame-ancestors 'none'",
             ].join('; '),
           },
