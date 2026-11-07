@@ -94,8 +94,34 @@ const nextConfig = {
               "worker-src 'self' blob:",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com",
-              "img-src 'self' data: blob: https://res.cloudinary.com https://*.supabase.co https://*.supabase.in https://images.unsplash.com https://www.facebook.com https://www.google-analytics.com https://maps.googleapis.com https://maps.gstatic.com https://*.clarity.ms",
-              "connect-src 'self' https://*.supabase.co https://*.supabase.in https://api.cloudinary.com https://www.google-analytics.com https://www.facebook.com https://sheets.googleapis.com https://*.clarity.ms",
+              "img-src 'self' data: blob: https://res.cloudinary.com https://*.supabase.co https://*.supabase.in https://images.unsplash.com https://www.facebook.com https://*.google-analytics.com https://maps.googleapis.com https://maps.gstatic.com https://*.clarity.ms",
+              // GA4 picks its /g/collect host at RUNTIME and Google changes it
+              // without notice. On 2026-11-04 this property stopped using
+              // www.google-analytics.com entirely and moved to
+              // analytics.google.com + www.google.com/g/collect. connect-src
+              // pinned only the host GA had abandoned, so 100% of hits -- the
+              // first_visit/session_start beacon included -- were silently
+              // refused: GA4 daily users fell 500+ -> ~5 with no deploy, no
+              // console noise for a normal visitor, and nothing wrong on the
+              // page. Verified 2026-11-07 on live + local: zero requests ever
+              // reached www.google-analytics.com.
+              // Host list per developers.google.com/tag-platform/security/guides/csp:
+              //   *.google-analytics.com    www + every regionN shard (wildcarded:
+              //                             the shard set grows, same lesson as Clarity)
+              //   analytics.google.com      current primary collect host
+              //   www.google.com            the &gaf=1 companion hit
+              //   www.googletagmanager.com  tag config fetches
+              // Google's full list also has *.g.doubleclick.net (Signals) and
+              // *.google.<TLD> (the /ads/ga-audiences remarketing pixel).
+              // Both deliberately omitted -- neither affects GA4 reporting, and
+              // the TLD one would need every country domain enumerated by hand.
+              // If Google Signals or Ads audiences are ever switched on, add
+              // https://*.g.doubleclick.net here; stats.g.doubleclick.net is
+              // already being attempted and blocked.
+              // Verify in a real browser, NEVER by curling HTML (gtag is
+              // afterInteractive, injected client-side): a /g/collect request
+              // must come back 204.
+              "connect-src 'self' https://*.supabase.co https://*.supabase.in https://api.cloudinary.com https://*.google-analytics.com https://analytics.google.com https://www.google.com https://www.googletagmanager.com https://www.facebook.com https://sheets.googleapis.com https://*.clarity.ms",
               "frame-src 'self' https://www.google.com https://maps.google.com",
               "media-src 'self' blob:",
               "object-src 'none'",
