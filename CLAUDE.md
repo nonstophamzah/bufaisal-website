@@ -490,6 +490,10 @@ All four shipped direct to `main`, clean tree, HEAD `6150386`.
 
 ## Last session handoff
 
+**2026-12-05 — WhatsApp lead source attribution (PR #65, `dd3bca9`).** Brief: [`.claude/handoffs/2026-12-05-whatsapp-attribution-start.md`](.claude/handoffs/2026-12-05-whatsapp-attribution-start.md). Pending: run migration 025; set up the respond.io `Ref:` workflow.
+
+---
+
 **2026-08-17 — Fix 2: pageview inflation, scroll restoration, LCP priority.**
 Full brief: [`.claude/handoffs/2026-08-17-fix2-pageview-inflation-start.md`](.claude/handoffs/2026-08-17-fix2-pageview-inflation-start.md).
 Four commits direct-to-`main` (`c557ec1`, `a13631c`, `e5a0e41`, `bb910f5`), all
