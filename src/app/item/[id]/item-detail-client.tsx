@@ -19,6 +19,7 @@ import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import 'yet-another-react-lightbox/styles.css';
 import { ShopItem } from '@/lib/supabase';
 import { buildWhatsAppUrl, getCategoryDisplayName } from '@/lib/constants';
+import { getRefCode, getStoredTouch } from '@/lib/attribution';
 import { trackWhatsAppClick, trackViewContent } from '@/lib/fbpixel';
 import { resolvePublicItemFields } from '@/lib/resolve-public-item-fields';
 import { getShop } from '@/lib/shops';
@@ -232,10 +233,10 @@ export default function ItemDetailClient({
     fetch('/api/track-click', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ itemId: item.id }),
+      body: JSON.stringify({ itemId: item.id, touch: getStoredTouch() }),
     }).catch(() => {});
     trackWhatsAppClick({ id: item.id, item_name: item.item_name, sale_price: item.sale_price });
-    window.location.href = buildWhatsAppUrl(item);
+    window.location.href = buildWhatsAppUrl(item, getRefCode());
   };
 
   // Gallery fallback chain matches src/lib/item-image.ts:
@@ -661,11 +662,15 @@ export default function ItemDetailClient({
           href={buildWhatsAppUrl(item)}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={() => {
+          onClick={(e) => {
+            // href is rendered without a Ref line (the cookie isn't readable
+            // during SSR); swap in the attributed URL before the browser
+            // follows the link.
+            e.currentTarget.href = buildWhatsAppUrl(item, getRefCode());
             fetch('/api/track-click', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ itemId: item.id }),
+              body: JSON.stringify({ itemId: item.id, touch: getStoredTouch() }),
             }).catch(() => {});
             trackWhatsAppClick({ id: item.id, item_name: item.item_name, sale_price: item.sale_price });
           }}

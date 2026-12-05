@@ -7,6 +7,7 @@ import { LangProvider } from '@/lib/lang';
 import PageViewTracker from '@/components/PageViewTracker';
 import GoogleAnalytics from '@/components/GoogleAnalytics';
 import MicrosoftClarity from '@/components/MicrosoftClarity';
+import AttributionCapture from '@/components/AttributionCapture';
 
 const bebasNeue = Bebas_Neue({
   weight: '400',
@@ -156,6 +157,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Suspense fallback={null}>
             <PageViewTracker />
           </Suspense>
+          {/* First-touch source for the WhatsApp `Ref:` line — see src/lib/attribution.ts */}
+          <AttributionCapture />
           {children}
         </LangProvider>
       </body>

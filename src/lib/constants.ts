@@ -127,7 +127,12 @@ export const SHOPS = [
 // Phase 6.5b.1: takes a full ShopItem and routes text reads through
 // resolvePublicItemFields / canonical admin_*?? worker_* / ai_*
 // columns rather than the legacy mirrors.
-export function buildWhatsAppUrl(item: ShopItem) {
+//
+// `ref` (optional): first-touch source code from src/lib/attribution.ts. When
+// given, a final `Ref: <CODE>` line is appended so respond.io can record which
+// channel brought the lead. Omitted (e.g. during SSR, where the cookie isn't
+// readable) → message is byte-identical to before.
+export function buildWhatsAppUrl(item: ShopItem, ref?: string) {
   const f = resolvePublicItemFields(item);
   const shop = getShop(item.worker_shop_id);
   const negotiable = item.admin_negotiable ?? item.worker_negotiable;
@@ -151,6 +156,9 @@ export function buildWhatsAppUrl(item: ShopItem) {
     lines.push(`🔖 ${item.ai_barcode_extracted}`);
   }
   lines.push('', `https://bufaisal.ae/item/${item.id}`);
+  if (ref) {
+    lines.push('', `Ref: ${ref}`);
+  }
 
   const message = lines.join('\n');
   return `https://wa.me/971585932499?text=${encodeURIComponent(message)}`;
