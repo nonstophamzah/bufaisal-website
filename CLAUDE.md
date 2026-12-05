@@ -490,7 +490,7 @@ All four shipped direct to `main`, clean tree, HEAD `6150386`.
 
 ## Last session handoff
 
-**2026-12-05 — WhatsApp lead source attribution (PR #65, `dd3bca9`).** Brief: [`.claude/handoffs/2026-12-05-whatsapp-attribution-start.md`](.claude/handoffs/2026-12-05-whatsapp-attribution-start.md). Pending: run migration 025; set up the respond.io `Ref:` workflow.
+**2026-12-05 — WhatsApp lead source attribution (PR #65, `dd3bca9`).** Brief: [`.claude/handoffs/2026-12-05-whatsapp-attribution-start.md`](.claude/handoffs/2026-12-05-whatsapp-attribution-start.md). Same day: emoji fix (`3ce2b49`, wa.me → api.whatsapp.com, closes #48); source moved from a visible `Ref:` line to `?s=<code>` on the item link (`e5b58fc`); respond.io "Lead Source Capture" workflow **published** + contact field `lead_source` created. Pending: run migration 025 (Hamzah locked out of Supabase MFA — support emailed); team to mark buyers **Converted** in respond.io so Lead Source can be read against sales.
 
 ---
 
