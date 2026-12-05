@@ -161,7 +161,9 @@ export function buildWhatsAppUrl(item: ShopItem, ref?: string) {
   }
 
   const message = lines.join('\n');
-  return `https://wa.me/971585932499?text=${encodeURIComponent(message)}`;
+  // Link straight to api.whatsapp.com, NOT wa.me: wa.me 302s here and mangles
+  // 4-byte emoji to U+FFFD (verified 2026-12-05, issue #48).
+  return `https://api.whatsapp.com/send?phone=971585932499&text=${encodeURIComponent(message)}`;
 }
 
 export function getWhatsAppGeneralUrl() {
