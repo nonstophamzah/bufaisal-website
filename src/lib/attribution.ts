@@ -41,6 +41,30 @@ export const REF_CODES = [
 
 export type RefCode = (typeof REF_CODES)[number];
 
+/**
+ * Short, customer-meaningless code appended to the item link in the WhatsApp
+ * draft as `?s=<code>` (customers see the message, so no readable "Ref:" line).
+ * respond.io's "Lead Source Capture" workflow matches `?s=<code>` and stores the
+ * full RefCode on the contact. All codes are exactly 2 chars so no code is a
+ * substring of another ("contains" matching). Change one here → change the
+ * matching branch in respond.io too.
+ */
+export const REF_SHORT: Record<RefCode, string> = {
+  'FB-AD': 'fa',
+  'IG-AD': 'ia',
+  'GG-AD': 'ga',
+  FB: 'fo',
+  IG: 'io',
+  GG: 'go',
+  SEARCH: 'so',
+  AI: 'lm',
+  TT: 'to',
+  AD: 'oa',
+  REF: 'rf',
+  WA: 'wl',
+  DIRECT: 'dr',
+};
+
 export interface Touch {
   code: RefCode;
   source?: string;

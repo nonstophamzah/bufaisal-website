@@ -3,6 +3,7 @@ import type { ShopItem } from './supabase';
 import { resolvePublicItemFields } from './resolve-public-item-fields';
 import { getShop } from './shops';
 import { getEffectivePrice } from './effective-fields';
+import { REF_SHORT, type RefCode } from './attribution';
 
 export const CATEGORIES = [
   {
@@ -129,8 +130,9 @@ export const SHOPS = [
 // columns rather than the legacy mirrors.
 //
 // `ref` (optional): first-touch source code from src/lib/attribution.ts. When
-// given, a final `Ref: <CODE>` line is appended so respond.io can record which
-// channel brought the lead. Omitted (e.g. during SSR, where the cookie isn't
+// given, a short opaque code is appended to the item link as `?s=<code>`
+// (REF_SHORT) so respond.io can record which channel brought the lead without
+// a visible "Ref:" line. Omitted (e.g. during SSR, where the cookie isn't
 // readable) → message is byte-identical to before.
 export function buildWhatsAppUrl(item: ShopItem, ref?: string) {
   const f = resolvePublicItemFields(item);
@@ -155,10 +157,8 @@ export function buildWhatsAppUrl(item: ShopItem, ref?: string) {
   if (item.ai_barcode_extracted) {
     lines.push(`🔖 ${item.ai_barcode_extracted}`);
   }
-  lines.push('', `https://bufaisal.ae/item/${item.id}`);
-  if (ref) {
-    lines.push('', `Ref: ${ref}`);
-  }
+  const short = ref ? REF_SHORT[ref as RefCode] : undefined;
+  lines.push('', `https://bufaisal.ae/item/${item.id}${short ? `?s=${short}` : ''}`);
 
   const message = lines.join('\n');
   // Link straight to api.whatsapp.com, NOT wa.me: wa.me 302s here and mangles

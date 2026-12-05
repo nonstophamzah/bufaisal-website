@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classifyTouch, mergeTouch, parseTouch, type Touch } from '@/lib/attribution';
+import { classifyTouch, mergeTouch, parseTouch, REF_CODES, REF_SHORT, type Touch } from '@/lib/attribution';
 import { buildWhatsAppUrl } from '@/lib/constants';
 import type { ShopItem } from '@/lib/supabase';
 
@@ -93,16 +93,23 @@ describe('parseTouch', () => {
   });
 });
 
-describe('buildWhatsAppUrl ref line', () => {
+describe('buildWhatsAppUrl ref code', () => {
   const item = { id: '4cea5546-1da6-48cb-b6c2-bf7a61232278' } as unknown as ShopItem;
-  const text = (url: string) => decodeURIComponent(url.replace(/^https:\/\/wa\.me\/\d+\?text=/, ''));
+  const text = (url: string) => new URL(url).searchParams.get('text') ?? '';
 
-  it('appends "Ref: <CODE>" as the last line when given', () => {
+  it('appends the short code to the item link, with no visible Ref line', () => {
     const t = text(buildWhatsAppUrl(item, 'FB-AD'));
-    expect(t.endsWith('\n\nRef: FB-AD')).toBe(true);
+    expect(t.endsWith('https://bufaisal.ae/item/4cea5546-1da6-48cb-b6c2-bf7a61232278?s=fa')).toBe(true);
+    expect(t).not.toContain('Ref:');
   });
 
   it('is unchanged when no ref is given', () => {
-    expect(text(buildWhatsAppUrl(item))).not.toContain('Ref:');
+    expect(text(buildWhatsAppUrl(item))).toMatch(/\/item\/4cea5546-1da6-48cb-b6c2-bf7a61232278$/);
+  });
+
+  it('short codes are unique, 2 chars, and cover every RefCode', () => {
+    const vals = REF_CODES.map((c) => REF_SHORT[c]);
+    expect(new Set(vals).size).toBe(REF_CODES.length);
+    vals.forEach((v) => expect(v).toMatch(/^[a-z]{2}$/));
   });
 });
