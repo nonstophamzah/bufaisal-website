@@ -58,6 +58,7 @@ export default function Footer() {
                 { href: '/categories', label: t('Categories', 'الأقسام') },
                 { href: '/about', label: t('About Us', 'من نحن') },
                 { href: '/contact', label: t('Contact', 'تواصل معنا') },
+                { href: '/privacy', label: t('Privacy Policy', 'سياسة الخصوصية') },
                 { href: '/login', label: t('Login', 'تسجيل الدخول') },
               ].map((link) => (
                 <Link
