@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { MessageCircle, Star, Clock } from 'lucide-react';
 import { ShopItem } from '@/lib/supabase';
 import { buildWhatsAppUrl } from '@/lib/constants';
+import { getRefCode, getStoredTouch } from '@/lib/attribution';
 import { trackWhatsAppClick } from '@/lib/fbpixel';
 import { getItemImageUrl } from '@/lib/item-image';
 import { resolvePublicItemFields } from '@/lib/resolve-public-item-fields';
@@ -54,10 +55,10 @@ export default function ItemCard({ item, priority = false }: { item: ShopItem; p
     fetch('/api/track-click', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ itemId: item.id }),
+      body: JSON.stringify({ itemId: item.id, touch: getStoredTouch() }),
     }).catch(() => {});
     trackWhatsAppClick({ id: item.id, item_name: item.item_name, sale_price: item.sale_price });
-    window.location.href = buildWhatsAppUrl(item);
+    window.location.href = buildWhatsAppUrl(item, getRefCode());
   };
 
   return (
