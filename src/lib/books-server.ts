@@ -29,35 +29,21 @@ export async function writeBookAudit(entry: {
 }
 
 /**
- * Fire the background lookup + AI job for one book, without blocking the
- * response (same waitUntil pattern as /api/team/items). If this never runs,
- * rescueStuckBooks() moves the row to 'pending' with a flag so an admin
- * can still review it and hit Regenerate.
+ * Run the lookup + AI job for one book after the response is sent
+ * (waitUntil keeps the function alive up to the route's maxDuration).
+ * In-process on purpose: an HTTP hop to NEXT_PUBLIC_BASE_URL would hit
+ * production from a preview deploy. If it dies, rescueStuckBooks() moves
+ * the row to 'pending' with a flag so an admin can hit Regenerate.
  */
-export function kickoffBookGeneration(bookId: string, opts: { force?: boolean } = {}): boolean {
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
-  const secret = process.env.INTERNAL_API_SECRET;
-  if (!baseUrl || !secret) {
-    console.error(
-      `[books] cannot kick off AI: NEXT_PUBLIC_BASE_URL=${!!baseUrl} INTERNAL_API_SECRET=${!!secret}`
-    );
-    return false;
-  }
+export function kickoffBookGeneration(bookId: string, opts: { force?: boolean } = {}): void {
   waitUntil(
-    fetch(`${baseUrl}/api/books/${bookId}/generate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ force: !!opts.force }),
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.text().catch(() => '');
-          console.error(`[books] generate non-OK for ${bookId}: ${res.status} ${body.slice(0, 200)}`);
-        }
+    import('@/lib/book-generate')
+      .then(({ generateBook }) => generateBook(bookId, opts))
+      .then((r) => {
+        if (r.status >= 400) console.error(`[books] generate ${bookId}: ${r.status}`, r.body);
       })
-      .catch((err) => console.error(`[books] generate kickoff failed for ${bookId}:`, err))
+      .catch((err) => console.error(`[books] generate failed for ${bookId}:`, err))
   );
-  return true;
 }
 
 const STUCK_AFTER_MS = 10 * 60 * 1000;

@@ -20,7 +20,7 @@ Sell the shop's thousands of used books online at bufaisal.ae/books. Instagram (
 - `src/lib/book-prompt.ts` — `book-listing-v1` prompt (TS constant, no next.config change).
 - `src/lib/books-server.ts` — audit log, kickoff (waitUntil), stuck-row rescue.
 - `src/app/api/team/books` — worker submit (shop session token) + today counter.
-- `src/app/api/books/[id]/generate` — Haiku reads ISBN from back photo if missing → lookup → Sonnet listing → 'pending'. Every failure still lands in 'pending' with flags.
+- `src/lib/book-generate.ts` (+ thin internal route `src/app/api/books/[id]/generate`) — runs IN-PROCESS via waitUntil (no HTTP hop, so it works on preview deploys). Haiku reads ISBN from back photo if missing → lookup → Sonnet listing → 'pending'. Every failure still lands in 'pending' with flags.
 - `src/app/api/admin/books` — list + save/approve/reject/regenerate/mark_sold_online/mark_sold_shop/unpublish/relist.
 - `src/app/team/books` — staff upload (back cover → on-device ISBN detect via BarcodeDetector on Android; iPhone falls back to AI reading the photo; ISBN box accepts Bluetooth scanners).
 - `src/app/admin/books` — admin screen.

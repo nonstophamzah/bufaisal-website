@@ -25,6 +25,8 @@ import { BOOK_CATEGORY_NAMES, BOOK_GRADES, buildBookSlug, type BookGrade } from 
 import { kickoffBookGeneration, writeBookAudit } from '@/lib/books-server';
 
 export const dynamic = 'force-dynamic';
+// Background lookup + AI runs inside this function via waitUntil().
+export const maxDuration = 120;
 export const revalidate = 0;
 export const fetchCache = 'force-no-store';
 

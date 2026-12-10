@@ -18,6 +18,8 @@ import { BOOK_GRADES, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/b
 import { kickoffBookGeneration, rescueStuckBooks, writeBookAudit } from '@/lib/books-server';
 
 export const dynamic = 'force-dynamic';
+// Background lookup + AI runs inside this function via waitUntil().
+export const maxDuration = 120;
 
 function shopFromRequest(request: NextRequest): string | null {
   const auth = request.headers.get('authorization');
