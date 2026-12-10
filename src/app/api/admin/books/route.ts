@@ -1,0 +1,260 @@
+// Books admin API — used by /admin/books.
+//
+// Same admin PIN session as /admin (verifyAdmin bearer token). Writes only
+// to book_items / book_audit_log; the furniture admin endpoints are not
+// touched.
+//
+// GET  ?status=pending|published|sold|archived|processing  → list
+// POST { action, id, edits? }
+//   save         — store admin_* overrides, stay pending
+//   approve      — admin_* ?? ai_* ?? lookup_* → published_*, status=published
+//   reject       — status=archived
+//   regenerate   — re-run lookup + AI (pending rows only)
+//   mark_sold_online | mark_sold_shop — status=sold
+//   unpublish    — published → archived (e.g. lost, damaged)
+//   relist       — sold/archived → published (mistakes)
+//
+// Approval is ONE book at a time (no bulk approve yet — decided 2026-12-10).
+
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { unstable_noStore as noStore } from 'next/cache';
+import { rateLimit } from '@/lib/rate-limit';
+import { verifyAdmin } from '@/lib/verify-admin';
+import { BOOK_CATEGORY_NAMES, BOOK_GRADES, buildBookSlug, type BookGrade } from '@/lib/books';
+import { kickoffBookGeneration, writeBookAudit } from '@/lib/books-server';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
+
+const NO_STORE = { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' };
+const STATUSES = ['processing', 'pending', 'published', 'sold', 'archived'] as const;
+
+function db() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('Supabase not configured');
+  return createClient(url, key, {
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }) },
+  });
+}
+
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: NO_STORE });
+}
+
+export async function GET(request: NextRequest) {
+  noStore();
+  if (!verifyAdmin(request)) return json({ error: 'Unauthorized' }, 401);
+
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown';
+  if (!rateLimit(`admin-books-${ip}`, 120, 60_000).allowed) return json({ error: 'Too many requests' }, 429);
+
+  const status = request.nextUrl.searchParams.get('status') ?? 'pending';
+  if (!STATUSES.includes(status as (typeof STATUSES)[number])) return json({ error: 'Bad status' }, 400);
+  const q = (request.nextUrl.searchParams.get('q') ?? '').replace(/[,()*%\\]/g, ' ').trim().slice(0, 60);
+
+  let query = db()
+    .from('book_items')
+    .select('*')
+    .eq('status', status)
+    .order(status === 'published' ? 'published_at' : 'created_at', { ascending: status === 'pending' })
+    .limit(200);
+  if (q) {
+    query = query.or(
+      `published_title.ilike.%${q}%,ai_title.ilike.%${q}%,published_author.ilike.%${q}%,worker_isbn.ilike.%${q}%,published_isbn_13.ilike.%${q}%`
+    );
+  }
+  const { data, error } = await query;
+  if (error) return json({ error: error.message }, 500);
+
+  const counts: Record<string, number> = {};
+  await Promise.all(
+    STATUSES.map(async (s) => {
+      const { count } = await db().from('book_items').select('id', { count: 'exact', head: true }).eq('status', s);
+      counts[s] = count ?? 0;
+    })
+  );
+
+  return json({ items: data ?? [], counts });
+}
+
+interface Edits {
+  title?: string | null;
+  author?: string | null;
+  category?: string | null;
+  summary?: string | null;
+  price_aed?: number | null;
+  condition_grade?: string | null;
+}
+
+function cleanEdits(e: Edits | undefined): Record<string, unknown> | { error: string } {
+  if (!e) return {};
+  const out: Record<string, unknown> = {};
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+  if ('title' in e) out.admin_title = text(e.title, 300);
+  if ('author' in e) out.admin_author = text(e.author, 300);
+  if ('summary' in e) out.admin_summary = text(e.summary, 3000);
+  if ('category' in e) {
+    if (e.category && !BOOK_CATEGORY_NAMES.includes(e.category)) return { error: 'Unknown category' };
+    out.admin_category = e.category || null;
+  }
+  if ('price_aed' in e) {
+    if (e.price_aed !== null && (!Number.isInteger(e.price_aed) || (e.price_aed as number) < 1)) {
+      return { error: 'Price must be a whole number of AED' };
+    }
+    out.admin_price_aed = e.price_aed;
+  }
+  if ('condition_grade' in e) {
+    if (e.condition_grade && !BOOK_GRADES.includes(e.condition_grade as BookGrade)) return { error: 'Bad condition' };
+    out.admin_condition_grade = e.condition_grade || null;
+  }
+  return out;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+function buildPublish(row: any, adminName: string): Record<string, unknown> | { error: string } {
+  const title = row.admin_title ?? row.ai_title ?? row.lookup_title;
+  if (!title) return { error: 'Title is missing — type one before approving.' };
+  const author = row.admin_author ?? row.ai_author ?? (row.lookup_authors?.length ? row.lookup_authors.join(', ') : null);
+  const category = row.admin_category ?? row.ai_category ?? 'Other';
+  const summary = row.admin_summary ?? row.ai_summary ?? null;
+  if (!summary) return { error: 'Summary is missing — type one or hit Regenerate.' };
+  const price = row.admin_price_aed ?? row.worker_price_aed;
+  const grade = row.admin_condition_grade ?? row.worker_condition_grade;
+
+  // If an admin changed title/author, the AI's SEO title no longer matches.
+  const titleChanged = row.admin_title || row.admin_author;
+  const seoTitle = !titleChanged && row.ai_seo_title
+    ? row.ai_seo_title
+    : `${title}${author ? ` by ${author}` : ''} — Used Book | Bufaisal Books`.slice(0, 70);
+  const meta = !titleChanged && row.ai_meta_description
+    ? row.ai_meta_description
+    : `Used copy of ${title}${author ? ` by ${author}` : ''} for ${price} AED. ${grade} condition. Delivery across the UAE from Ajman.`.slice(0, 160);
+
+  return {
+    status: 'published',
+    published_title: title,
+    published_subtitle: row.ai_subtitle ?? row.lookup_subtitle ?? null,
+    published_author: author,
+    published_category: category,
+    published_format: row.ai_format ?? null,
+    published_language: row.ai_language ?? null,
+    published_publisher: row.lookup_publisher ?? null,
+    published_published_date: row.lookup_published_date ?? null,
+    published_page_count: row.lookup_page_count ?? null,
+    published_isbn_13: row.lookup_isbn_13 ?? (row.worker_isbn?.length === 13 ? row.worker_isbn : null),
+    published_isbn_10: row.lookup_isbn_10 ?? (row.worker_isbn?.length === 10 ? row.worker_isbn : null),
+    published_series_name: row.ai_series_name ?? null,
+    published_series_number: row.ai_series_number ?? null,
+    published_reading_age: row.ai_reading_age ?? null,
+    published_summary: summary,
+    published_seo_title: seoTitle,
+    published_meta_description: meta,
+    // Keep the URL stable on re-approval so shared links never break.
+    published_slug: row.published_slug ?? buildBookSlug(title, author, row.id),
+    published_cover_url: row.worker_photo_front_url,
+    published_price_aed: price,
+    published_condition_grade: grade,
+    published_at: row.published_at ?? new Date().toISOString(),
+    admin_approved_by: adminName,
+    admin_approved_at: new Date().toISOString(),
+    sold_at: null,
+    sold_channel: null,
+    sold_by: null,
+  };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+export async function POST(request: NextRequest) {
+  noStore();
+  const admin = verifyAdmin(request);
+  if (!admin) return json({ error: 'Unauthorized' }, 401);
+
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown';
+  if (!rateLimit(`admin-books-write-${ip}`, 120, 60_000).allowed) return json({ error: 'Too many requests' }, 429);
+
+  const body = (await request.json().catch(() => null)) as { action?: string; id?: string; edits?: Edits } | null;
+  if (!body?.action || typeof body.id !== 'string') return json({ error: 'Bad request' }, 400);
+
+  const client = db();
+  const { data: row, error } = await client.from('book_items').select('*').eq('id', body.id).maybeSingle();
+  if (error || !row) return json({ error: 'Not found' }, 404);
+
+  const edits = cleanEdits(body.edits);
+  if ('error' in edits) return json({ error: edits.error }, 400);
+
+  let update: Record<string, unknown> | null = null;
+  let auditAction = body.action;
+
+  switch (body.action) {
+    case 'save':
+      if (row.status !== 'pending' && row.status !== 'published') return json({ error: 'Cannot edit this book' }, 409);
+      update = edits;
+      auditAction = 'admin_edited';
+      break;
+    case 'approve': {
+      if (row.status !== 'pending' && row.status !== 'published') return json({ error: 'Only pending books can be approved' }, 409);
+      const merged = { ...row, ...edits };
+      const pub = buildPublish(merged, admin);
+      if ('error' in pub) return json({ error: pub.error }, 400);
+      update = { ...edits, ...pub };
+      auditAction = 'admin_approved';
+      break;
+    }
+    case 'reject':
+      if (row.status !== 'pending') return json({ error: 'Only pending books can be rejected' }, 409);
+      update = { status: 'archived' };
+      auditAction = 'admin_rejected';
+      break;
+    case 'regenerate':
+      if (row.status !== 'pending') return json({ error: 'Only pending books can be regenerated' }, 409);
+      kickoffBookGeneration(row.id, { force: true });
+      await writeBookAudit({ bookId: row.id, action: 'admin_regenerate_triggered', actorType: 'admin', actorId: admin });
+      return json({ success: true });
+    case 'mark_sold_online':
+    case 'mark_sold_shop':
+      if (row.status !== 'published') return json({ error: 'Only live books can be marked sold' }, 409);
+      update = {
+        status: 'sold',
+        sold_at: new Date().toISOString(),
+        sold_by: admin,
+        sold_channel: body.action === 'mark_sold_online' ? 'online' : 'shop',
+      };
+      auditAction = 'sold';
+      break;
+    case 'unpublish':
+      if (row.status !== 'published') return json({ error: 'Only live books can be removed' }, 409);
+      update = { status: 'archived' };
+      auditAction = 'admin_unpublished';
+      break;
+    case 'relist':
+      if (row.status !== 'sold' && row.status !== 'archived') return json({ error: 'Nothing to relist' }, 409);
+      if (!row.published_slug) return json({ error: 'Never approved — it has no listing to relist' }, 409);
+      update = { status: 'published', sold_at: null, sold_by: null, sold_channel: null };
+      auditAction = 'admin_relisted';
+      break;
+    default:
+      return json({ error: 'Unknown action' }, 400);
+  }
+
+  const { data: after, error: upErr } = await client
+    .from('book_items')
+    .update(update)
+    .eq('id', row.id)
+    .select('*')
+    .single();
+  if (upErr) return json({ error: upErr.message }, 500);
+
+  await writeBookAudit({
+    bookId: row.id,
+    action: auditAction,
+    actorType: 'admin',
+    actorId: admin,
+    before: { status: row.status },
+    after: update,
+  });
+
+  return json({ success: true, item: after });
+}

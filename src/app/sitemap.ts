@@ -1,6 +1,7 @@
 import { MetadataRoute } from 'next';
 import { createClient } from '@supabase/supabase-js';
 import { CATEGORIES } from '@/lib/constants';
+import { BOOK_CATEGORIES } from '@/lib/books';
 
 export const revalidate = 3600; // Regenerate sitemap hourly
 
@@ -69,6 +70,33 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.85,
   }));
 
+  // Books (separate book_items table, migration 026). Only approved,
+  // unsold copies; book category pages only when they have stock (same
+  // exactly-0 rule as the furniture categories above). Best-effort: if
+  // the table doesn't exist yet the query errors and books are skipped.
+  const { data: bookRows } = await supabase
+    .from('book_items')
+    .select('published_slug, published_category, updated_at')
+    .eq('status', 'published');
+
+  const bookEntries: MetadataRoute.Sitemap = (bookRows || [])
+    .filter((b) => b.published_slug)
+    .map((b) => ({
+      url: `${BASE_URL}/books/${b.published_slug}`,
+      lastModified: b.updated_at,
+      changeFrequency: 'weekly',
+      priority: 0.6,
+    }));
+
+  const bookCats = new Set((bookRows || []).map((b) => b.published_category));
+  const bookCategoryEntries: MetadataRoute.Sitemap = BOOK_CATEGORIES.filter((c) =>
+    bookCats.has(c.name),
+  ).map((c) => ({
+    url: `${BASE_URL}/books?category=${c.slug}`,
+    changeFrequency: 'daily',
+    priority: 0.7,
+  }));
+
   return [
     { url: BASE_URL, lastModified: new Date(), changeFrequency: 'daily', priority: 1 },
     { url: `${BASE_URL}/shop`, lastModified: new Date(), changeFrequency: 'daily', priority: 0.9 },
@@ -77,5 +105,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE_URL}/contact`, lastModified: new Date(), changeFrequency: 'monthly', priority: 0.6 },
     ...categoryEntries,
     ...itemEntries,
+    ...(bookEntries.length
+      ? [{ url: `${BASE_URL}/books`, lastModified: new Date(), changeFrequency: 'daily' as const, priority: 0.8 }]
+      : []),
+    ...bookCategoryEntries,
+    ...bookEntries,
   ];
 }

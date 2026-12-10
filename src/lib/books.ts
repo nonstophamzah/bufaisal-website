@@ -1,0 +1,277 @@
+// Books — shared constants, types and pure helpers for bufaisal.ae/books.
+//
+// Books live in their OWN table (book_items, migration 026), never in
+// shop_items. See supabase/migrations/026_books.sql for why. Nothing in
+// this file is imported by the furniture code paths.
+//
+// Safe to import from client AND server components (no secrets, no DB).
+
+import { REF_SHORT, type RefCode } from '@/lib/attribution';
+
+export type BookStatus = 'processing' | 'pending' | 'published' | 'sold' | 'archived';
+export type BookGrade = 'Excellent' | 'Good' | 'Fair';
+
+export const BOOK_GRADES: BookGrade[] = ['Excellent', 'Good', 'Fair'];
+
+/** Quick-tap price tiers on the upload screen. Any other price can be typed. */
+export const BOOK_PRICE_TIERS = [10, 15, 20, 25] as const;
+
+/** Same WhatsApp number as furniture (decided 2026-12-10). */
+export const BOOKS_WHATSAPP_NUMBER = '971585932499';
+
+/**
+ * First line of every book WhatsApp message. respond.io routes chats whose
+ * first message contains this marker to the books staff member, so book
+ * orders don't get buried in the furniture queue. Changing this string
+ * requires changing the matching respond.io workflow.
+ */
+export const BOOK_ORDER_MARKER = '📚 BOOK ORDER';
+
+export interface BookCategory {
+  slug: string;
+  name: string;
+  nameAr: string;
+}
+
+/** Category list. `name` is the value stored in ai_/admin_/published_category. */
+export const BOOK_CATEGORIES: BookCategory[] = [
+  { slug: 'fiction', name: 'Fiction', nameAr: 'روايات وأدب' },
+  { slug: 'non-fiction', name: 'Non-Fiction', nameAr: 'كتب غير روائية' },
+  { slug: 'self-help', name: 'Self-Help', nameAr: 'تطوير الذات' },
+  { slug: 'business', name: 'Business & Money', nameAr: 'أعمال ومال' },
+  { slug: 'history-biography', name: 'History & Biography', nameAr: 'تاريخ وسير' },
+  { slug: 'religion', name: 'Religion & Spirituality', nameAr: 'دين وروحانيات' },
+  { slug: 'children', name: "Children's Books", nameAr: 'كتب أطفال' },
+  { slug: 'young-adult', name: 'Young Adult', nameAr: 'كتب اليافعين' },
+  { slug: 'cooking', name: 'Cooking & Food', nameAr: 'طبخ' },
+  { slug: 'textbooks', name: 'Textbooks & Education', nameAr: 'كتب دراسية' },
+  { slug: 'arabic', name: 'Arabic Books', nameAr: 'كتب عربية' },
+  { slug: 'other', name: 'Other', nameAr: 'أخرى' },
+];
+
+export const BOOK_CATEGORY_NAMES = BOOK_CATEGORIES.map((c) => c.name);
+
+export function getBookCategoryBySlug(slug: string | null | undefined): BookCategory | undefined {
+  if (!slug) return undefined;
+  return BOOK_CATEGORIES.find((c) => c.slug === slug);
+}
+
+export function getBookCategoryByName(name: string | null | undefined): BookCategory | undefined {
+  if (!name) return undefined;
+  return BOOK_CATEGORIES.find((c) => c.name === name);
+}
+
+/** Columns the public pages read. Keep feeds lean — never select('*'). */
+export const BOOK_PUBLIC_COLUMNS = [
+  'id',
+  'published_title',
+  'published_subtitle',
+  'published_author',
+  'published_category',
+  'published_format',
+  'published_language',
+  'published_publisher',
+  'published_published_date',
+  'published_page_count',
+  'published_isbn_13',
+  'published_isbn_10',
+  'published_series_name',
+  'published_series_number',
+  'published_reading_age',
+  'published_summary',
+  'published_seo_title',
+  'published_meta_description',
+  'published_slug',
+  'published_price_aed',
+  'published_condition_grade',
+  'published_at',
+  'worker_photo_front_url',
+  'worker_photo_back_url',
+  'worker_photo_3_url',
+  'worker_shop_id',
+  'updated_at',
+].join(', ');
+
+/** Columns the feed / grid needs (subset of BOOK_PUBLIC_COLUMNS). */
+export const BOOK_CARD_COLUMNS = [
+  'id',
+  'published_title',
+  'published_author',
+  'published_category',
+  'published_slug',
+  'published_price_aed',
+  'published_condition_grade',
+  'published_at',
+  'worker_photo_front_url',
+].join(', ');
+
+export interface PublicBook {
+  id: string;
+  published_title: string | null;
+  published_subtitle?: string | null;
+  published_author: string | null;
+  published_category: string | null;
+  published_format?: string | null;
+  published_language?: string | null;
+  published_publisher?: string | null;
+  published_published_date?: string | null;
+  published_page_count?: number | null;
+  published_isbn_13?: string | null;
+  published_isbn_10?: string | null;
+  published_series_name?: string | null;
+  published_series_number?: number | null;
+  published_reading_age?: string | null;
+  published_summary?: string | null;
+  published_seo_title?: string | null;
+  published_meta_description?: string | null;
+  published_slug: string | null;
+  published_price_aed: number | null;
+  published_condition_grade: string | null;
+  published_at: string | null;
+  worker_photo_front_url: string | null;
+  worker_photo_back_url?: string | null;
+  worker_photo_3_url?: string | null;
+  worker_shop_id?: string | null;
+  updated_at?: string | null;
+}
+
+/** Full admin row (all prefixes). */
+export interface BookItem extends Record<string, unknown> {
+  id: string;
+  created_at: string;
+  status: BookStatus;
+  worker_id: string;
+  worker_shop_id: string;
+  worker_isbn: string | null;
+  worker_condition_grade: BookGrade;
+  worker_price_aed: number;
+  worker_note: string | null;
+  worker_photo_front_url: string;
+  worker_photo_back_url: string;
+  worker_photo_3_url: string | null;
+  lookup_source: string | null;
+  lookup_title: string | null;
+  lookup_authors: string[] | null;
+  lookup_publisher: string | null;
+  lookup_published_date: string | null;
+  lookup_page_count: number | null;
+  lookup_isbn_13: string | null;
+  lookup_isbn_10: string | null;
+  ai_title: string | null;
+  ai_subtitle: string | null;
+  ai_author: string | null;
+  ai_category: string | null;
+  ai_format: string | null;
+  ai_language: string | null;
+  ai_summary: string | null;
+  ai_confidence: number | null;
+  ai_flags: string[] | null;
+  admin_title: string | null;
+  admin_author: string | null;
+  admin_category: string | null;
+  admin_summary: string | null;
+  admin_price_aed: number | null;
+  admin_condition_grade: BookGrade | null;
+  published_title: string | null;
+  published_author: string | null;
+  published_slug: string | null;
+  published_price_aed: number | null;
+  published_at: string | null;
+  sold_at: string | null;
+  sold_channel: string | null;
+}
+
+// ---------------------------------------------------------------------
+// ISBN helpers
+// ---------------------------------------------------------------------
+
+/** Strip spaces/hyphens; uppercase the ISBN-10 'X' check digit. */
+export function normalizeIsbn(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw.replace(/[^0-9Xx]/g, '').toUpperCase();
+}
+
+export function isValidIsbn13(isbn: string): boolean {
+  if (!/^97[89]\d{10}$/.test(isbn)) return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(isbn[i]) * (i % 2 === 0 ? 1 : 3);
+  return (10 - (sum % 10)) % 10 === Number(isbn[12]);
+}
+
+export function isValidIsbn10(isbn: string): boolean {
+  if (!/^\d{9}[\dX]$/.test(isbn)) return false;
+  let sum = 0;
+  for (let i = 0; i < 10; i++) {
+    const v = isbn[i] === 'X' ? 10 : Number(isbn[i]);
+    sum += v * (10 - i);
+  }
+  return sum % 11 === 0;
+}
+
+export function isValidIsbn(raw: string | null | undefined): boolean {
+  const isbn = normalizeIsbn(raw);
+  return isValidIsbn13(isbn) || isValidIsbn10(isbn);
+}
+
+// ---------------------------------------------------------------------
+// Slugs + URLs
+// ---------------------------------------------------------------------
+
+/** URL-safe ASCII slug. Arabic-only titles fall back to 'book'. */
+export function slugify(text: string, maxLen = 60): string {
+  const s = text
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return s.slice(0, maxLen).replace(/-+$/g, '');
+}
+
+/**
+ * /books/<title>-<author>-<6-char id suffix>. The suffix keeps two copies of
+ * the same title on distinct URLs without ugly numeric IDs.
+ */
+export function buildBookSlug(title: string | null, author: string | null, id: string): string {
+  const base = slugify([title, author].filter(Boolean).join(' ')) || 'book';
+  return `${base}-${id.replace(/-/g, '').slice(0, 6)}`;
+}
+
+/** Cloudinary transform for a book photo; non-Cloudinary URLs pass through. */
+export function bookPhotoUrl(url: string | null | undefined, width = 1200): string | null {
+  if (!url) return null;
+  if (!url.includes('res.cloudinary.com') || !url.includes('/image/upload/')) return url;
+  return url.replace('/image/upload/', `/image/upload/f_auto,q_75,w_${width},c_limit/`);
+}
+
+/** Pre-filled WhatsApp link for one book. Marker is always the first line. */
+export function buildBookWhatsAppUrl(book: PublicBook, ref?: RefCode | string): string {
+  const lines: string[] = [BOOK_ORDER_MARKER, 'Hi! Is this book still available?', ''];
+  const title = book.published_title ?? 'Book';
+  lines.push(`📖 ${title}${book.published_author ? ` — ${book.published_author}` : ''}`);
+  if (book.published_condition_grade) lines.push(`✨ Condition: ${book.published_condition_grade}`);
+  if (book.published_price_aed) lines.push(`💰 ${book.published_price_aed} AED`);
+  if (book.published_isbn_13) lines.push(`🔖 ISBN ${book.published_isbn_13}`);
+  const short = ref ? REF_SHORT[ref as RefCode] : undefined;
+  lines.push('', `https://bufaisal.ae/books/${book.published_slug}${short ? `?s=${short}` : ''}`);
+  return `https://api.whatsapp.com/send?phone=${BOOKS_WHATSAPP_NUMBER}&text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+/**
+ * Strip characters that would break a PostgREST `.or(...)` filter string
+ * (commas, parentheses) — see the "Unescaped user input in .or()" item in
+ * CLAUDE.md. Books never repeat that bug.
+ */
+export function sanitizeBookSearch(q: string): string {
+  return q.replace(/[,()*%\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+/** Safe JSON-LD payload (same rule as /item/[id]: no </script> breakout). */
+export function escapeJsonLd(payload: unknown): string {
+  return JSON.stringify(payload)
+    .replace(/<\/(script)/gi, '<\\/$1')
+    .replace(/</g, '\\u003c');
+}
+
+export const BOOKS_PAGE_SIZE = 48;

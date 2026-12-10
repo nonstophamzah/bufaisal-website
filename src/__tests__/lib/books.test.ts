@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BOOK_ORDER_MARKER,
+  buildBookSlug,
+  buildBookWhatsAppUrl,
+  isValidIsbn,
+  normalizeIsbn,
+  sanitizeBookSearch,
+  slugify,
+  type PublicBook,
+} from '@/lib/books';
+
+describe('ISBN helpers', () => {
+  it('normalizes hyphens and spaces', () => {
+    expect(normalizeIsbn('978-0-7352-1129-2')).toBe('9780735211292');
+    expect(normalizeIsbn(' 0-306-40615-2 ')).toBe('0306406152');
+  });
+
+  it('accepts valid ISBN-13 and ISBN-10 (Atomic Habits, classic test ISBN)', () => {
+    expect(isValidIsbn('9780735211292')).toBe(true);
+    expect(isValidIsbn('0306406152')).toBe(true);
+    expect(isValidIsbn('080442957X')).toBe(true);
+  });
+
+  it('rejects bad check digits and non-book EANs', () => {
+    expect(isValidIsbn('9780735211293')).toBe(false);
+    expect(isValidIsbn('6291041500213')).toBe(false); // grocery EAN, not 978/979
+    expect(isValidIsbn('')).toBe(false);
+  });
+});
+
+describe('slugs', () => {
+  it('builds a readable, unique slug', () => {
+    expect(buildBookSlug('Atomic Habits', 'James Clear', 'a1b2c3d4-0000-0000-0000-000000000000')).toBe(
+      'atomic-habits-james-clear-a1b2c3'
+    );
+  });
+
+  it('falls back for Arabic-only titles', () => {
+    expect(slugify('الخيميائي')).toBe('');
+    expect(buildBookSlug('الخيميائي', null, 'ffeedd00-0000-0000-0000-000000000000')).toBe('book-ffeedd');
+  });
+});
+
+describe('WhatsApp message', () => {
+  const book: PublicBook = {
+    id: 'x',
+    published_title: 'Atomic Habits',
+    published_author: 'James Clear',
+    published_category: 'Self-Help',
+    published_slug: 'atomic-habits-james-clear-a1b2c3',
+    published_price_aed: 25,
+    published_condition_grade: 'Good',
+    published_at: null,
+    worker_photo_front_url: null,
+    published_isbn_13: '9780735211292',
+  };
+
+  it('starts with the routing marker so respond.io can route it', () => {
+    const url = buildBookWhatsAppUrl(book, 'FB-AD');
+    const text = decodeURIComponent(new URL(url).searchParams.get('text') ?? '');
+    expect(text.split('\n')[0]).toBe(BOOK_ORDER_MARKER);
+    expect(text).toContain('25 AED');
+    expect(text).toContain('https://bufaisal.ae/books/atomic-habits-james-clear-a1b2c3?s=fa');
+    expect(url.startsWith('https://api.whatsapp.com/send?phone=971585932499')).toBe(true);
+  });
+});
+
+describe('search sanitizing', () => {
+  it('strips PostgREST filter syntax', () => {
+    expect(sanitizeBookSearch('harry, potter) (x*')).toBe('harry potter x');
+  });
+});
