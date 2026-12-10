@@ -1,6 +1,6 @@
 # 2026-12-10 — Bufaisal Books (bufaisal.ae/books)
 
-Branch: `feat/books-phase-1` (NOT pushed, NOT merged at time of writing — awaiting Hamzah's approval).
+Branch: merged to `main` at `764c455` and deployed to production 2026-12-10. Migration 026 run in prod the same day. Hamzah: "will do changes as we learn".
 
 ## What it is
 Sell the shop's thousands of used books online at bufaisal.ae/books. Instagram (separate books account) links straight to /books. Orders go to WhatsApp on the SAME number as furniture (+971 58 593 2499), with first line `📚 BOOK ORDER` so a respond.io workflow can route them to the books staff member.
