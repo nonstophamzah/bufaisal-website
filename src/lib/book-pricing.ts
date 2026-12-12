@@ -179,17 +179,10 @@ export function suggestBookPrice(f: BookFacts, s: PricingSettings = DEFAULT_PRIC
     else if (recent) price = 25;
     else if (f.condition === 'Excellent') price = 20;
     else price = 15;
-    // Low-popularity older title → 10. Only once popularity is switched on
-    // (thresholds unverified until the test report).
-    const lowPop =
-      s.popular.enabled && !isArabic && age !== null && age > 3 &&
-      f.wantToRead !== null && f.wantToRead < 20 && (f.googleRatings ?? 0) < 10;
-    if (lowPop && price <= 20) {
-      price = 10;
-      why.push(`${GRADE_WORD[f.condition] ?? f.condition} ${fmtWord}, low popularity`);
-    } else {
-      why.push(`${GRADE_WORD[f.condition] ?? f.condition} ${fmtWord}${recent ? `, published ${age === 0 ? 'this year' : `${age} yr${age === 1 ? '' : 's'} ago`}` : ''}`);
-    }
+    // No "low popularity → AED 10" rule: removed 2026-12-13 after the ISBN
+    // test report showed Open Library can match the wrong record (Rich Dad
+    // Poor Dad: 4 want-to-reads), which would have dropped a bestseller to 10.
+    why.push(`${GRADE_WORD[f.condition] ?? f.condition} ${fmtWord}${recent ? `, published ${age === 0 ? 'this year' : `${age} yr${age === 1 ? '' : 's'} ago`}` : ''}`);
   }
 
   // 3. Popular bump (+1 tier).
