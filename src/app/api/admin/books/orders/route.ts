@@ -51,7 +51,7 @@ export async function GET(request: NextRequest) {
   const client = db();
   const { data: orders, error } = await client
     .from('book_orders')
-    .select('*, book_order_items(book_id, title, slug, price_aed, book_items(worker_photo_front_url, status, published_condition_grade))')
+    .select('*, book_order_items(book_id, title, slug, price_aed, book_items(worker_photo_front_url, status, published_condition_grade, shelf_location))')
     .eq('status', status)
     .order('created_at', { ascending: status === 'pending' })
     .limit(200);

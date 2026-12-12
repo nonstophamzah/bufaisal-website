@@ -145,3 +145,30 @@ describe('order number in the WhatsApp message', () => {
     expect(text).toContain('📞 +971501234567');
   });
 });
+
+describe('shelf location + ISBN editions (2026-12-12)', () => {
+  it('cleans shelf codes', async () => {
+    const { cleanShelfLocation } = await import('@/lib/books');
+    expect(cleanShelfLocation('  b3 ')).toBe('B3');
+    expect(cleanShelfLocation('box   12')).toBe('BOX 12');
+    expect(cleanShelfLocation('   ')).toBeNull();
+    expect(cleanShelfLocation(5)).toBeNull();
+    expect(cleanShelfLocation('x'.repeat(50))!.length).toBe(30);
+  });
+
+  it('puts the shelf in the WhatsApp order message', async () => {
+    const { buildCartWhatsAppUrl } = await import('@/lib/books');
+    const url = buildCartWhatsAppUrl(
+      [{ id: '1', slug: 'traction-gino-wickman-abc123', title: 'Traction', author: 'Gino Wickman', price: 15, condition: 'Good', photo: null, location: 'B3' }],
+      { name: 'Ali', method: 'pickup', orderNo: 'FB-1001' }
+    );
+    const text = decodeURIComponent(url.split('text=')[1]);
+    expect(text).toContain('#abc123 📍B3');
+  });
+
+  it('converts ISBN-10 to ISBN-13', async () => {
+    const { isbn10to13 } = await import('@/lib/book-lookup');
+    expect(isbn10to13('0306406152')).toBe('9780306406157');
+    expect(isbn10to13('123')).toBeNull();
+  });
+});

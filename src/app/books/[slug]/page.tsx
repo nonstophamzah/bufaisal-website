@@ -7,10 +7,10 @@
 import { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { cache } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { unstable_noStore as noStore } from 'next/cache';
 import BookDetailClient from './book-detail-client';
-import { supabaseAdmin } from '@/lib/supabase-admin';
-import { releaseExpiredBookHolds } from '@/lib/books-server';
+import { booksDb } from '@/lib/books-server';
+import { booksPublicDb, releaseExpiredBookHolds } from '@/lib/books-server';
 import {
   BOOK_CARD_COLUMNS,
   BOOK_KEYWORDS,
@@ -22,6 +22,8 @@ import {
 } from '@/lib/books';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
 
 const BASE_URL = 'https://bufaisal.ae';
 
@@ -29,11 +31,10 @@ interface Props {
   params: { slug: string };
 }
 
+// Fresh read on every request — never Next's data cache (see booksPublicDb).
 function anon() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key);
+  noStore();
+  return booksPublicDb();
 }
 
 const getBook = cache(async (slug: string): Promise<PublicBook | null> => {
@@ -56,7 +57,7 @@ const getBook = cache(async (slug: string): Promise<PublicBook | null> => {
  */
 const getGoneBook = cache(async (slug: string): Promise<PublicBook | null> => {
   if (!/^[a-z0-9-]{1,90}$/.test(slug)) return null;
-  const { data } = await supabaseAdmin
+  const { data } = await booksDb()
     .from('book_items')
     .select(BOOK_PUBLIC_COLUMNS)
     .eq('published_slug', slug)

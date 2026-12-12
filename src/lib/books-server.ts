@@ -1,7 +1,30 @@
 // Server-only helpers for the books pipeline. NEVER import in client code.
 
 import { waitUntil } from '@vercel/functions';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+// Every books read/write goes through these NO-STORE clients.
+// Next's data cache otherwise serves stale PostgREST responses from server
+// components even with dynamic='force-dynamic' (same trap as PR #34 on
+// /api/admin/pending). That staleness is what made held/sold books stay on
+// /books, the category counts lag, and new books miss "All" (2026-12-12).
+const noStoreFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, cache: 'no-store' as RequestCache });
+
+/** Service-role client, uncached. Server only. */
+export function booksDb(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('Missing SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_URL');
+  return createClient(url, key, { auth: { persistSession: false }, global: { fetch: noStoreFetch } });
+}
+
+/** Anon client (RLS: published books only), uncached. Null if env missing. */
+export function booksPublicDb(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  return url && key ? createClient(url, key, { auth: { persistSession: false }, global: { fetch: noStoreFetch } }) : null;
+}
 
 /** Write one row to book_audit_log. Best-effort: never throws. */
 export async function writeBookAudit(entry: {
@@ -14,7 +37,7 @@ export async function writeBookAudit(entry: {
   metadata?: unknown;
 }): Promise<void> {
   try {
-    await supabaseAdmin.from('book_audit_log').insert({
+    await booksDb().from('book_audit_log').insert({
       book_id: entry.bookId,
       action: entry.action,
       actor_type: entry.actorType,
@@ -51,7 +74,7 @@ const STUCK_AFTER_MS = 10 * 60 * 1000;
 /** Any book stuck in 'processing' > 10 min → 'pending' + flag. */
 export async function rescueStuckBooks(): Promise<number> {
   const cutoff = new Date(Date.now() - STUCK_AFTER_MS).toISOString();
-  const { data, error } = await supabaseAdmin
+  const { data, error } = await booksDb()
     .from('book_items')
     .update({ status: 'pending', ai_flags: ['ai_stuck_in_processing'] })
     .eq('status', 'processing')
@@ -75,7 +98,7 @@ export async function rescueStuckBooks(): Promise<number> {
  */
 export async function releaseExpiredBookHolds(): Promise<void> {
   try {
-    const { error } = await supabaseAdmin.rpc('release_expired_book_holds');
+    const { error } = await booksDb().rpc('release_expired_book_holds');
     if (error) console.error('[books] release holds failed:', error.message);
   } catch (err) {
     console.error('[books] release holds threw:', err);

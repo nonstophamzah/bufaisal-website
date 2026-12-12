@@ -18,6 +18,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { isbn10to13 } from '@/lib/book-lookup';
 import { unstable_noStore as noStore } from 'next/cache';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyAdmin } from '@/lib/verify-admin';
@@ -28,6 +29,7 @@ import {
   isValidIsbn,
   normalizeIsbn,
   type BookGrade,
+  cleanShelfLocation,
 } from '@/lib/books';
 import { kickoffBookGeneration, releaseExpiredBookHolds, writeBookAudit } from '@/lib/books-server';
 
@@ -73,7 +75,7 @@ export async function GET(request: NextRequest) {
     .limit(200);
   if (q) {
     query = query.or(
-      `published_title.ilike.%${q}%,published_slug.ilike.%${q}%,ai_title.ilike.%${q}%,published_author.ilike.%${q}%,worker_isbn.ilike.%${q}%,published_isbn_13.ilike.%${q}%`
+      `published_title.ilike.%${q}%,published_slug.ilike.%${q}%,ai_title.ilike.%${q}%,published_author.ilike.%${q}%,worker_isbn.ilike.%${q}%,published_isbn_13.ilike.%${q}%,shelf_location.ilike.%${q}%`
     );
   }
   const { data, error } = await query;
@@ -98,6 +100,7 @@ interface Edits {
   summary?: string | null;
   price_aed?: number | null;
   condition_grade?: string | null;
+  shelf_location?: string | null;
 }
 
 function cleanEdits(e: Edits | undefined): Record<string, unknown> | { error: string } {
@@ -124,6 +127,7 @@ function cleanEdits(e: Edits | undefined): Record<string, unknown> | { error: st
     }
     out.admin_price_aed = e.price_aed;
   }
+  if ('shelf_location' in e) out.shelf_location = cleanShelfLocation(e.shelf_location);
   if ('condition_grade' in e) {
     if (e.condition_grade && !BOOK_GRADES.includes(e.condition_grade as BookGrade)) return { error: 'Bad condition' };
     out.admin_condition_grade = e.condition_grade || null;
@@ -168,8 +172,10 @@ function buildPublish(row: any, adminName: string): Record<string, unknown> | { 
     published_publisher: row.lookup_publisher ?? null,
     published_published_date: row.lookup_published_date ?? null,
     published_page_count: row.lookup_page_count ?? null,
-    published_isbn_13: row.lookup_isbn_13 ?? (isbnInput?.length === 13 ? isbnInput : null),
-    published_isbn_10: row.lookup_isbn_10 ?? (isbnInput?.length === 10 ? isbnInput : null),
+    // The barcode on the physical copy (worker scan / admin fix) wins over
+    // whatever edition the lookup matched.
+    published_isbn_13: isbnInput?.length === 13 ? isbnInput : (isbnInput?.length === 10 ? isbn10to13(isbnInput) : row.lookup_isbn_13 ?? null),
+    published_isbn_10: isbnInput?.length === 10 ? isbnInput : (isbnInput?.length === 13 ? null : row.lookup_isbn_10 ?? null),
     published_series_name: row.ai_series_name ?? null,
     published_series_number: row.ai_series_number ?? null,
     published_reading_age: row.ai_reading_age ?? null,
@@ -258,6 +264,12 @@ export async function POST(request: NextRequest) {
         sold_channel: body.action === 'mark_sold_online' ? 'online' : 'shop',
       };
       auditAction = 'sold';
+      break;
+    case 'set_location':
+      // Any status — a copy can be moved to another shelf at any time.
+      if (!('shelf_location' in edits)) return json({ error: 'Type the shelf or box number' }, 400);
+      update = { shelf_location: edits.shelf_location };
+      auditAction = 'admin_location_changed';
       break;
     case 'unpublish':
       if (row.status !== 'published') return json({ error: 'Only live books can be removed' }, 409);

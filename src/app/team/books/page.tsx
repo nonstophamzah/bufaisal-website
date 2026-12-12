@@ -16,8 +16,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import imageCompression from 'browser-image-compression';
 import { BookOpen, Camera, Check, Loader2, LogOut, X } from 'lucide-react';
-import { BOOK_GRADES, BOOK_PRICE_TIERS, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/books';
+import { BOOK_GRADES, BOOK_PRICE_TIERS, cleanShelfLocation, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/books';
 
+const SHELF_KEY = 'bufaisal_books_last_shelf';
 const SHOP_TOKEN_KEY = 'bufaisal_shop_token';
 const SHOP_LABEL_KEY = 'bufaisal_books_shop_label';
 const WORKER_NAME_KEY = 'bufaisal_worker_name';
@@ -69,6 +70,16 @@ export default function TeamBooksPage() {
   const [grade, setGrade] = useState<BookGrade | ''>('');
   const [price, setPrice] = useState('');
   const [note, setNote] = useState('');
+  // Shelf/box stays filled between books — a worker uploads a whole shelf
+  // in a row. Remembered on this phone.
+  const [shelf, setShelf] = useState('');
+  useEffect(() => {
+    try {
+      setShelf(localStorage.getItem(SHELF_KEY) ?? '');
+    } catch {
+      /* storage blocked — worker types it */
+    }
+  }, []);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
@@ -253,8 +264,9 @@ export default function TeamBooksPage() {
   const isbnNorm = normalizeIsbn(isbn);
   const isbnInvalid = isbnNorm.length > 0 && !isValidIsbn(isbnNorm);
   const anyUploading = uploading.back || uploading.front || uploading.extra;
+  const shelfClean = cleanShelfLocation(shelf);
   const canSubmit =
-    !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !anyUploading && !submitting;
+    !!shelfClean && !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !anyUploading && !submitting;
 
   const resetForm = () => {
     setPhotos({ back: '', front: '', extra: '' });
@@ -290,6 +302,7 @@ export default function TeamBooksPage() {
             worker_condition_grade: grade,
             worker_price_aed: priceNum,
             worker_note: note,
+            shelf_location: shelfClean,
             worker_photo_front_url: photos.front,
             worker_photo_back_url: photos.back,
             worker_photo_3_url: photos.extra || null,
@@ -303,6 +316,11 @@ export default function TeamBooksPage() {
       } else {
         setSuccess(true);
         resetForm();
+        try {
+          if (shelfClean) localStorage.setItem(SHELF_KEY, shelfClean);
+        } catch {
+          /* ignore */
+        }
         setTodayCount((c) => (c ?? 0) + 1);
         window.scrollTo({ top: 0 });
       }
@@ -379,7 +397,12 @@ export default function TeamBooksPage() {
     );
   }
 
-  const PhotoSlot = ({ slot, label, hint, required }: { slot: Slot; label: string; hint: string; required?: boolean }) => {
+  // A plain render function, NOT a component. As `<PhotoSlot/>` (a component
+  // defined inside this one) React saw a new component type on every render
+  // and remounted the slot — so when the back photo finished uploading while
+  // the camera was open for the front, the front <input> was destroyed and
+  // the photo the worker just took was dropped. (Bug found 2026-12-12.)
+  const renderPhotoSlot = ({ slot, label, hint, required }: { slot: Slot; label: string; hint: string; required?: boolean }) => {
     const shown = previews[slot] || photos[slot];
     return (
       <div>
@@ -451,9 +474,9 @@ export default function TeamBooksPage() {
 
         {/* 1. Photos */}
         <div className="grid grid-cols-3 gap-3">
-          <PhotoSlot slot="back" label="Back" hint="Back cover — barcode visible" required />
-          <PhotoSlot slot="front" label="Front" hint="Front cover" required />
-          <PhotoSlot slot="extra" label="Extra" hint="Spine / damage / inside" />
+          {renderPhotoSlot({ slot: 'back', label: 'Back', hint: 'Back cover — barcode visible', required: true })}
+          {renderPhotoSlot({ slot: 'front', label: 'Front', hint: 'Front cover', required: true })}
+          {renderPhotoSlot({ slot: 'extra', label: 'Extra', hint: 'Spine / damage / inside' })}
         </div>
 
         {/* 2. ISBN */}
@@ -510,6 +533,22 @@ export default function TeamBooksPage() {
             ))}
           </div>
           <p className="text-xs text-gray-500 mt-1">Damaged books (torn, wet, missing pages) — don&apos;t list.</p>
+        </div>
+
+        {/* Shelf / box — where this copy lives, so it can be found for an order */}
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">
+            Shelf / box <span className="text-red-500">*</span>
+          </p>
+          <input
+            value={shelf}
+            onChange={(e) => setShelf(e.target.value.toUpperCase())}
+            maxLength={30}
+            autoCapitalize="characters"
+            placeholder="e.g. B3 or BOX 12"
+            className={`w-full px-4 py-3 rounded-lg border text-lg tracking-wider ${shelf && !shelfClean ? 'border-red-400' : 'border-gray-300'}`}
+          />
+          <p className="text-xs text-gray-500 mt-1">Where you are putting this book. It stays filled for the next book.</p>
         </div>
 
         {/* 4. Price */}

@@ -44,18 +44,39 @@ function str(v: unknown): string | null {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** ISBN-10 → ISBN-13 (978 prefix). Returns null for anything else. */
+export function isbn10to13(isbn10: string): string | null {
+  if (!/^\d{9}[\dX]$/.test(isbn10)) return null;
+  const core = '978' + isbn10.slice(0, 9);
+  const sum = core.split('').reduce((acc, d, i) => acc + Number(d) * (i % 2 ? 3 : 1), 0);
+  return core + ((10 - (sum % 10)) % 10);
+}
+
+/** Same book number? Compares 10- and 13-digit forms. */
+function sameIsbn(a: string, b: string): boolean {
+  const to13 = (x: string) => (x.length === 10 ? isbn10to13(x) : x);
+  return !!a && !!b && to13(a) === to13(b);
+}
+
 async function lookupGoogle(isbn: string): Promise<BookLookupResult | null> {
   const key = process.env.GOOGLE_BOOKS_API_KEY;
   const url =
-    `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=1` +
+    `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=5` +
     (key ? `&key=${encodeURIComponent(key)}` : '');
   const data = (await getJson(url)) as any;
-  const vol = data?.items?.[0]?.volumeInfo;
+  const items: any[] = Array.isArray(data?.items) ? data.items : [];
+  const idsOf = (it: any): Array<{ type: string; identifier: string }> => it?.volumeInfo?.industryIdentifiers ?? [];
+  // Google's isbn: search is fuzzy and can return ANOTHER EDITION first
+  // (same title, different ISBN). Prefer the exact edition; otherwise keep
+  // the text data but never take that edition's ISBNs (2026-12-12 bug).
+  const exact = items.find((it) => idsOf(it).some((i) => sameIsbn(normalizeIsbn(i.identifier), isbn)));
+  const item = exact ?? items[0];
+  const vol = item?.volumeInfo;
   if (!vol || !str(vol.title)) return null;
 
-  const ids: Array<{ type: string; identifier: string }> = vol.industryIdentifiers ?? [];
-  const isbn13 = ids.find((i) => i.type === 'ISBN_13')?.identifier ?? null;
-  const isbn10 = ids.find((i) => i.type === 'ISBN_10')?.identifier ?? null;
+  const ids = exact ? idsOf(exact) : [];
+  const isbn13 = ids.find((i) => i.type === 'ISBN_13')?.identifier ?? (isbn.length === 13 ? isbn : isbn10to13(isbn));
+  const isbn10 = ids.find((i) => i.type === 'ISBN_10')?.identifier ?? (isbn.length === 10 ? isbn : null);
   const thumb = str(vol.imageLinks?.thumbnail) ?? str(vol.imageLinks?.smallThumbnail);
 
   return {
@@ -72,7 +93,7 @@ async function lookupGoogle(isbn: string): Promise<BookLookupResult | null> {
     description: str(vol.description),
     categories: Array.isArray(vol.categories) ? vol.categories.filter((c: unknown) => typeof c === 'string') : [],
     coverUrl: thumb ? thumb.replace(/^http:/, 'https:') : null,
-    raw: data.items[0],
+    raw: item,
   };
 }
 
@@ -83,8 +104,9 @@ async function lookupOpenLibrary(isbn: string): Promise<BookLookupResult | null>
   const b = data?.[`ISBN:${isbn}`];
   if (!b || !str(b.title)) return null;
 
-  const isbn13 = b.identifiers?.isbn_13?.[0] ?? (isbn.length === 13 ? isbn : null);
-  const isbn10 = b.identifiers?.isbn_10?.[0] ?? (isbn.length === 10 ? isbn : null);
+  // The scanned number is the truth for THIS copy.
+  const isbn13 = isbn.length === 13 ? isbn : (b.identifiers?.isbn_13?.[0] ?? isbn10to13(isbn));
+  const isbn10 = isbn.length === 10 ? isbn : (b.identifiers?.isbn_10?.[0] ?? null);
 
   // jscmd=data has no description; the works record sometimes does.
   let description: string | null = null;

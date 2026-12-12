@@ -3,7 +3,7 @@
 // same on production and on Vercel preview links. Server-only.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { booksDb } from '@/lib/books-server';
 import { CLAUDE_MODEL, CLAUDE_SONNET_MODEL } from '@/lib/ai';
 import { lookupIsbn, type BookLookupResult } from '@/lib/book-lookup';
 import {
@@ -107,7 +107,7 @@ export async function readIsbnFromPhoto(client: Anthropic, backUrl: string): Pro
 
 export async function generateBook(id: string, opts: { force?: boolean } = {}): Promise<GenerateResult> {
   const body = { force: !!opts.force };
-  const { data: book, error } = await supabaseAdmin
+  const { data: book, error } = await booksDb()
     .from('book_items')
     .select('*')
     .eq('id', id)
@@ -121,7 +121,7 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
-    await supabaseAdmin
+    await booksDb()
       .from('book_items')
       .update({ status: 'pending', ai_flags: ['ai_auth_error'] })
       .eq('id', id);
@@ -242,7 +242,7 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
     update.ai_confidence = 0;
   }
 
-  const { error: upErr } = await supabaseAdmin.from('book_items').update(update).eq('id', id);
+  const { error: upErr } = await booksDb().from('book_items').update(update).eq('id', id);
   if (upErr) {
     console.error(`[books/generate] update failed for ${id}:`, upErr.message);
     return res({ error: upErr.message }, { status: 500 });

@@ -7,7 +7,7 @@
 // cancels the order, or the hold expires.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { booksDb } from '@/lib/books-server';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyOrigin } from '@/lib/verify-origin';
 import { BOOK_HOLD_HOURS, UAE_EMIRATES, normalizeUaeMobile } from '@/lib/books';
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Choose your emirate and enter your area.' }, { status: 400 });
   }
 
-  const { data, error } = await supabaseAdmin.rpc('create_book_order', {
+  const { data, error } = await booksDb().rpc('create_book_order', {
     p_book_ids: ids,
     p_name: name,
     p_phone: phone,
@@ -74,8 +74,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Shelf/box codes go into the WhatsApp draft so staff can find each copy.
+  // Read server-side only (never exposed on public pages). Best-effort.
+  const locations: Record<string, string> = {};
+  const { data: locRows } = await booksDb().from('book_items').select('id, shelf_location').in('id', ids);
+  (locRows ?? []).forEach((row: { id: string; shelf_location: string | null }) => {
+    if (row.shelf_location) locations[row.id] = row.shelf_location;
+  });
+
   return NextResponse.json({
     success: true,
+    locations,
     order_no: r.order_no,
     hold_expires_at: r.hold_expires_at,
     subtotal: r.subtotal,

@@ -100,7 +100,9 @@ export default function BooksCartPage() {
       } else if (!res.ok || !data.order_no) {
         setError(data.error || t('Could not save your order. Please try again.', 'تعذر حفظ الطلب. حاول مرة أخرى.'));
       } else {
-        const url = buildCartWhatsAppUrl(available, { ...details, orderNo: data.order_no }, ref);
+        const locs: Record<string, string> = data.locations ?? {};
+        const withLoc = available.map((b) => ({ ...b, location: locs[b.id] ?? null }));
+        const url = buildCartWhatsAppUrl(withLoc, { ...details, orderNo: data.order_no }, ref);
         trackBookOrderSent(available.length, cart.subtotal);
         setPlaced({ orderNo: data.order_no, url, items: available, subtotal: cart.subtotal });
         cart.clear();
@@ -198,7 +200,7 @@ export default function BooksCartPage() {
               <h2 className="font-heading text-lg">{t('ORDER DETAILS', 'تفاصيل الطلب')}</h2>
               <label className="block text-sm font-bold">
                 {t('Your name', 'الاسم')}
-                <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal" />
+                <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal text-base" />
               </label>
               <label className="block text-sm font-bold">
                 {t('UAE mobile number', 'رقم الجوال')}
@@ -208,7 +210,7 @@ export default function BooksCartPage() {
                   inputMode="tel"
                   autoComplete="tel"
                   placeholder="05X XXX XXXX"
-                  className={`mt-1 w-full px-3 py-3 rounded-lg border font-normal ${phone && !phoneOk ? 'border-red-400' : 'border-gray-300'}`}
+                  className={`mt-1 w-full px-3 py-3 rounded-lg border font-normal text-base ${phone && !phoneOk ? 'border-red-400' : 'border-gray-300'}`}
                 />
                 {phone && !phoneOk && (
                   <span className="text-xs text-red-600 font-normal">{t('Enter a UAE mobile like 050 123 4567', 'أدخل رقماً إماراتياً مثل 050 123 4567')}</span>
@@ -231,7 +233,7 @@ export default function BooksCartPage() {
                 <>
                   <label className="block text-sm font-bold">
                     {t('Emirate', 'الإمارة')}
-                    <select value={emirate} onChange={(e) => setEmirate(e.target.value)} className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 bg-white font-normal">
+                    <select value={emirate} onChange={(e) => setEmirate(e.target.value)} className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 bg-white font-normal text-base">
                       <option value="">{t('Choose…', 'اختر…')}</option>
                       {UAE_EMIRATES.map((e) => (
                         <option key={e}>{e}</option>
@@ -240,14 +242,14 @@ export default function BooksCartPage() {
                   </label>
                   <label className="block text-sm font-bold">
                     {t('Area / building', 'المنطقة / المبنى')}
-                    <input value={area} onChange={(e) => setArea(e.target.value)} autoComplete="street-address" className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal" />
+                    <input value={area} onChange={(e) => setArea(e.target.value)} autoComplete="street-address" className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal text-base" />
                   </label>
                 </>
               )}
 
               <label className="block text-sm font-bold">
                 {t('Note (optional)', 'ملاحظة (اختياري)')}
-                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder={t('Map pin link, best time to call…', 'رابط الموقع، أفضل وقت للاتصال…')} className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal" />
+                <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder={t('Map pin link, best time to call…', 'رابط الموقع، أفضل وقت للاتصال…')} className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal text-base" />
               </label>
 
               <p className="text-xs text-gray-500">

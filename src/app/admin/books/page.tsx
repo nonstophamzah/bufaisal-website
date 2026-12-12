@@ -176,7 +176,7 @@ export default function AdminBooksPage() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search title, author or ISBN"
+            placeholder="Search title, author, ISBN or shelf"
             className="flex-1 px-3 py-2 rounded-lg border border-gray-300"
           />
           <button onClick={load} className="px-3 rounded-lg border border-gray-300 bg-white" aria-label="Refresh">
@@ -184,7 +184,14 @@ export default function AdminBooksPage() {
           </button>
         </div>
 
-        {error && <div className="rounded-lg bg-red-50 border border-red-200 text-red-700 px-4 py-3">{error}</div>}
+        {error && (
+          // Fixed, not inline: the button that failed is usually far down the
+          // list, so an inline banner at the top was never seen.
+          <div className="fixed top-3 inset-x-3 z-50 mx-auto max-w-lg rounded-lg bg-red-600 text-white px-4 py-3 shadow-lg flex items-start gap-3">
+            <span className="flex-1 text-sm font-bold">{error}</span>
+            <button onClick={() => setError('')} aria-label="Dismiss" className="shrink-0"><X size={16} /></button>
+          </div>
+        )}
         {tab === 'orders' ? (
           <OrdersPanel onAuthError={() => setAuthed(false)} />
         ) : (
@@ -231,6 +238,19 @@ function Photos({ item }: { item: BookItem }) {
   );
 }
 
+// What each AI flag means, for whoever is approving.
+const FLAG_TEXT: Record<string, string> = {
+  no_lookup_data: 'Book not found in the online database — summary is from the photos. Check title/author.',
+  lookup_mismatch: 'Online database details did not match the cover — check title, author and ISBN.',
+  isbn_unreadable: 'Could not read the ISBN — type it from the back cover and tap Save & look up.',
+  photo_unclear: 'Photo is unclear — check the details or retake.',
+  possible_damage: 'Possible damage seen — check condition grade.',
+  not_a_book: 'AI thinks this may not be a book.',
+  adult_content: 'Possible adult content — check before approving.',
+  ai_failed: 'AI write-up failed — tap Regenerate.',
+  ai_stuck_in_processing: 'AI timed out — tap Regenerate.',
+};
+
 function PendingCard({
   item,
   onAct,
@@ -245,10 +265,11 @@ function PendingCard({
     (item.ai_categories?.length ? item.ai_categories : null) ??
     [item.admin_category ?? item.ai_category ?? 'Other'];
   const [categories, setCategories] = useState<string[]>(initialCats);
-  const [isbnInput, setIsbnInput] = useState(item.admin_isbn ?? item.lookup_isbn_13 ?? item.worker_isbn ?? '');
+  const [isbnInput, setIsbnInput] = useState(item.admin_isbn ?? item.worker_isbn ?? item.lookup_isbn_13 ?? '');
   const [summary, setSummary] = useState(item.admin_summary ?? item.ai_summary ?? '');
   const [price, setPrice] = useState(String(item.admin_price_aed ?? item.worker_price_aed));
   const [grade, setGrade] = useState(item.admin_condition_grade ?? item.worker_condition_grade);
+  const [shelf, setShelf] = useState(item.shelf_location ?? '');
   const [busy, setBusy] = useState(false);
 
   const edits = () => {
@@ -261,6 +282,7 @@ function PendingCard({
     if (summary !== (item.ai_summary ?? '')) e.summary = summary;
     if (Number(price) !== item.worker_price_aed) e.price_aed = Number(price);
     if (grade !== item.worker_condition_grade) e.condition_grade = grade;
+    if (shelf.trim().toUpperCase() !== (item.shelf_location ?? '')) e.shelf_location = shelf;
     return e;
   };
 
@@ -296,9 +318,16 @@ function PendingCard({
           {typeof conf === 'number' && <p>AI confidence: <b>{Math.round(conf * 100)}%</b></p>}
           {item.worker_note && <p>Note: “{item.worker_note}”</p>}
           {flags.length > 0 && (
-            <p className="text-orange-700 inline-flex items-center gap-1">
-              <AlertTriangle size={14} /> {flags.join(', ')}
-            </p>
+            <ul className="text-orange-700 space-y-0.5">
+              {flags.map((f) => (
+                <li key={f} className="flex items-start gap-1">
+                  <AlertTriangle size={14} className="shrink-0 mt-px" /> {FLAG_TEXT[f] ?? f}
+                </li>
+              ))}
+            </ul>
+          )}
+          {item.lookup_isbn_13 && item.worker_isbn && item.lookup_isbn_13 !== item.worker_isbn && item.lookup_isbn_10 !== item.worker_isbn && (
+            <p>Database matched another edition ({item.lookup_isbn_13}). The scanned number is what gets published.</p>
           )}
         </div>
       </div>
@@ -332,6 +361,10 @@ function PendingCard({
           </div>
           <span className="font-normal">Fixes the title, author and summary in about a minute — then refresh.</span>
         </div>
+        <label className="text-xs font-bold text-gray-500 block">
+          📍 SHELF / BOX
+          <input value={shelf} onChange={(e) => setShelf(e.target.value.toUpperCase())} maxLength={30} placeholder="e.g. B3" className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-sm text-black font-normal" />
+        </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-bold text-gray-500">
             PRICE (AED)
@@ -396,13 +429,20 @@ function RowCard({
 }: {
   item: BookItem;
   tab: Tab;
-  onAct: (id: string, action: string) => Promise<void>;
+  onAct: (id: string, action: string, edits?: Record<string, unknown>) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const run = async (action: string) => {
     if (action === 'unpublish' && !window.confirm('Remove this book from the website?')) return;
     setBusy(true);
     await onAct(item.id, action);
+    setBusy(false);
+  };
+  const moveShelf = async () => {
+    const next = window.prompt('New shelf / box for this book:', item.shelf_location ?? '');
+    if (next === null) return;
+    setBusy(true);
+    await onAct(item.id, 'set_location', { shelf_location: next });
     setBusy(false);
   };
   const title = item.published_title ?? item.ai_title ?? item.lookup_title ?? 'Untitled';
@@ -420,6 +460,9 @@ function RowCard({
           AED {item.published_price_aed ?? item.worker_price_aed}
           {item.sold_channel ? ` · sold ${item.sold_channel}` : ''}
         </p>
+        <button onClick={moveShelf} disabled={busy} className="text-xs font-bold text-black bg-yellow/60 rounded px-1.5 py-0.5 mt-0.5">
+          📍 {item.shelf_location ?? 'No shelf — set'}
+        </button>
         {tab === 'published' && item.published_slug && (
           <Link href={`/books/${item.published_slug}`} target="_blank" className="text-xs text-blue-700">
             /books/{item.published_slug}
@@ -505,7 +548,7 @@ interface OrderRow {
     title: string | null;
     slug: string | null;
     price_aed: number;
-    book_items: { worker_photo_front_url: string | null; status: string; published_condition_grade: string | null } | null;
+    book_items: { worker_photo_front_url: string | null; status: string; published_condition_grade: string | null; shelf_location: string | null } | null;
   }>;
 }
 
@@ -625,6 +668,7 @@ function OrdersPanel({ onAuthError }: { onAuthError: () => void }) {
                   )}
                   <div className="flex-1 min-w-0">
                     <p className="font-bold line-clamp-1">{it.title}</p>
+                    <p className="text-xs font-bold">📍 {it.book_items?.shelf_location ?? 'shelf not recorded'}</p>
                     <p className="text-xs text-gray-500">
                       #{(it.slug ?? '').slice(-6)} · {it.book_items?.published_condition_grade ?? ''} · now {it.book_items?.status ?? '?'}
                     </p>

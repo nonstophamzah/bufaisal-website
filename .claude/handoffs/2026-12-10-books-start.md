@@ -54,3 +54,23 @@ Deliberately NOT built (wait for order volume): delivery fee anywhere (Hamzah 20
 - **Cart bar bug:** shared Navbar is ~95px (trust strip), not 64px — bar was hidden behind it on mobile AND desktop. `BooksHeader` now measures the nav bottom (ResizeObserver) and renders a spacer; book pages use `pt-5` not `pt-32`. Verified with headless-Chrome screenshots at 390px and 1280px.
 - Removed the per-book "Ask" WhatsApp button (cart is the only order path; "Ask us for this book" on empty search stays).
 - Existing 5 live books keep their single category until edited (no live-edit UI yet).
+
+## v4 — testing fixes + shelf location (2026-12-12, branch feat/books-v4)
+
+Hamzah's live testing found these. Causes and fixes:
+
+1. **Held/sold books still on /books; new books missing from "All" + "Just added"; category counts wrong.** Next's data cache served stale PostgREST reads to the server components. `dynamic='force-dynamic'` alone does NOT stop it (same trap as PR #34). A category URL showed the new books only because its query URL was new, so it missed the cache. Fix: every books server read/write now goes through `booksDb()` / `booksPublicDb()` in `src/lib/books-server.ts` (fresh client, fetch wrapper with `cache:'no-store'`), plus `revalidate=0`, `fetchCache='force-no-store'` and `noStore()` on `/books` and `/books/[slug]`. The database itself was always correct: holds and sold worked, the pages just showed old data.
+2. **Front photo "did nothing" the first time.** `PhotoSlot` was a component defined inside the page, so React remounted it on every re-render. When the back-photo upload finished while the camera was open, the front `<input>` was destroyed and the new photo was dropped. Fix: it is now a render function (`renderPhotoSlot`).
+3. **Correct ISBN on upload, different one in admin.** Google Books `q=isbn:` can return another edition first (same title, different ISBN). Fixes:
+   - The lookup now prefers the exact edition (maxResults=5).
+   - It never takes another edition's ISBNs.
+   - Publish uses the worker/admin-scanned ISBN first.
+   - The admin card shows the worker ISBN, a note when the database matched another edition, AI flags in plain English, and a fixed error banner (the old inline banner sat at the page top, out of view).
+4. **iOS zoom on checkout fields.** My v2 removal of `maximumScale:1` / `userScalable:false` (layout.tsx) made iOS auto-zoom into every input under 16px, site-wide, including `/team` and `/appliances`. Restored. Books inputs are also `text-base` now. Photo zoom stays inside the lightbox.
+5. **Shelf/box location** (migration **028**: `book_items.shelf_location`, text, max 30 chars):
+   - Required on upload and remembered on the phone between books.
+   - Editable in admin: Pending card, and the 📍 button on Live/Sold rows (`set_location` action, any status).
+   - Searchable in admin; shown per book in Orders.
+   - Added to the WhatsApp order message as `📍B3` after each `#code`. The order API reads it server-side after reserving; it is never on public pages.
+
+Deploy order: migration 028 first, then push. Code inserts and selects `shelf_location`.

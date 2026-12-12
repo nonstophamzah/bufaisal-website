@@ -8,9 +8,10 @@
 // filter/search combination is noindex,follow (same rule as /shop).
 
 import { Metadata } from 'next';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { unstable_noStore as noStore } from 'next/cache';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import BooksClient, { type Shelf } from './books-client';
-import { releaseExpiredBookHolds } from '@/lib/books-server';
+import { booksPublicDb, releaseExpiredBookHolds } from '@/lib/books-server';
 import {
   BOOKS_PAGE_SIZE,
   BOOK_CARD_COLUMNS,
@@ -25,6 +26,8 @@ import {
 } from '@/lib/books';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
 
 const BASE_URL = 'https://bufaisal.ae';
 
@@ -38,10 +41,10 @@ function parsePage(raw: string | undefined): number {
   return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 1;
 }
 
-function anon(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return url && key ? createClient(url, key) : null;
+// Fresh read on every request — never Next's data cache (see booksPublicDb).
+function anon() {
+  noStore();
+  return booksPublicDb();
 }
 
 function isFiltered(f: BookFilters): boolean {

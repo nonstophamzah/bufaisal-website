@@ -26,8 +26,12 @@ export const viewport: Viewport = {
   themeColor: '#000000',
   width: 'device-width',
   initialScale: 1,
-  // Pinch-zoom left ON (accessibility + book/product photo inspection).
-  // maximumScale: 1 / userScalable: false removed 2026-12-11.
+  // Restored 2026-12-12. Removing these (2026-12-11) made iOS auto-zoom into
+  // every <16px input on focus — books checkout and the worker flows on
+  // /team and /appliances — and stay zoomed. Photo zoom lives inside the
+  // lightbox (its own pinch/zoom), so it doesn't need page zoom.
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: 'cover',
 };
 

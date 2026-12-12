@@ -181,6 +181,7 @@ export interface BookItem extends Record<string, unknown> {
   worker_condition_grade: BookGrade;
   worker_price_aed: number;
   worker_note: string | null;
+  shelf_location?: string | null;
   worker_photo_front_url: string;
   worker_photo_back_url: string;
   worker_photo_3_url: string | null;
@@ -376,6 +377,8 @@ export interface CartBook {
   price: number;
   condition: string | null;
   photo: string | null;
+  /** Shelf/box code — filled in by the order API after reserving, never from public pages. */
+  location?: string | null;
 }
 
 export interface CartOrderDetails {
@@ -409,7 +412,11 @@ export function buildCartWhatsAppUrl(items: CartBook[], d: CartOrderDetails, ref
   items.forEach((b, i) => {
     // #code = slug suffix, so staff can tell two copies of the same title
     // apart (searchable in /admin/books).
-    lines.push(`${i + 1}. ${b.title}${b.author ? ` — ${b.author}` : ''} (${b.condition ?? 'Used'}) — ${b.price} AED #${b.slug.slice(-6)}`);
+    // 📍 = shelf/box, so whoever answers can walk straight to the copy.
+    lines.push(
+      `${i + 1}. ${b.title}${b.author ? ` — ${b.author}` : ''} (${b.condition ?? 'Used'}) — ${b.price} AED #${b.slug.slice(-6)}` +
+        (b.location ? ` 📍${b.location}` : '')
+    );
   });
   lines.push('', `💰 Books subtotal: ${subtotal} AED`, '');
   lines.push(`👤 Name: ${d.name}`);
@@ -442,6 +449,13 @@ export const BOOK_KEYWORDS = [
 // ---------------------------------------------------------------------
 // Orders (migration 027) — checkout holds books for BOOK_HOLD_HOURS
 // ---------------------------------------------------------------------
+
+/** Clean a shelf/box code: trimmed, upper-case, max 30 chars, or null. */
+export function cleanShelfLocation(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 30);
+  return t || null;
+}
 
 export const BOOK_HOLD_HOURS = 12;
 

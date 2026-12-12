@@ -10,11 +10,11 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { waitUntil } from '@vercel/functions';
-import { supabaseAdmin } from '@/lib/supabase-admin';
+import { booksDb } from '@/lib/books-server';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyOrigin } from '@/lib/verify-origin';
 import { verifyShopSessionToken } from '@/lib/shop-session';
-import { BOOK_GRADES, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/books';
+import { BOOK_GRADES, isValidIsbn, normalizeIsbn, type BookGrade, cleanShelfLocation } from '@/lib/books';
 import { kickoffBookGeneration, rescueStuckBooks, writeBookAudit } from '@/lib/books-server';
 
 export const dynamic = 'force-dynamic';
@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
     Date.UTC(dubaiNow.getUTCFullYear(), dubaiNow.getUTCMonth(), dubaiNow.getUTCDate()) - 4 * 3600_000
   ).toISOString();
 
-  const { count } = await supabaseAdmin
+  const { count } = await booksDb()
     .from('book_items')
     .select('id', { count: 'exact', head: true })
     .eq('worker_id', worker)
@@ -98,9 +98,12 @@ export async function POST(request: NextRequest) {
   const isbnRaw = normalizeIsbn(typeof b.worker_isbn === 'string' ? b.worker_isbn : '');
   const isbn = isValidIsbn(isbnRaw) ? isbnRaw : null;
 
+  const shelf = cleanShelfLocation(b.shelf_location);
+  if (!shelf) return NextResponse.json({ error: 'Enter the shelf or box number' }, { status: 400 });
+
   const note = typeof b.worker_note === 'string' && b.worker_note.trim() ? b.worker_note.trim().slice(0, 500) : null;
 
-  const { data: inserted, error } = await supabaseAdmin
+  const { data: inserted, error } = await booksDb()
     .from('book_items')
     .insert({
       status: 'processing',
@@ -110,6 +113,7 @@ export async function POST(request: NextRequest) {
       worker_condition_grade: grade,
       worker_price_aed: price,
       worker_note: note,
+      shelf_location: shelf,
       worker_photo_front_url: b.worker_photo_front_url,
       worker_photo_back_url: b.worker_photo_back_url,
       worker_photo_3_url: photo3,
