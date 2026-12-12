@@ -128,3 +128,14 @@ Changes:
   - At 10,000 books the worst was 12.8 ms (search).
   - Dummy rows deleted.
 - **Pending:** `GOOGLE_BOOKS_API_KEY` must be created by Hamzah and added in Vercel.
+
+### Launch status (2026-12-13 00:51 Dubai) — LIVE on main
+- Migration 029 has been run in prod; it created the `backup_20261212_*` tables.
+- Live deploys: `e8791ab` (launch + scale), then a fix removing the low-popularity → AED 10 rule (Open Library matched the wrong record: Rich Dad Poor Dad showed 4 want-to-reads), then the CSV export (Settings & test → Download data).
+- Hamzah placed 3 live test orders (Ajman 20 / Dubai 25 / 200+ free); all correct.
+- All test books were archived by SQL (`admin_removed_reason='test'`). /books is empty and ready for real stock.
+- **ISBN test report:** Google returned nothing (no key, so most likely rate-limited). Open Library want-to-read is a good popularity signal: threshold **500** catches every bestseller and not the textbook.
+- **Next:**
+  1. Hamzah adds `GOOGLE_BOOKS_API_KEY` in Vercel. Redeploy after he adds it, because env vars only load on deploy.
+  2. Re-run the test report, plus one Arabic ISBN.
+  3. Switch Popular ON in settings.
