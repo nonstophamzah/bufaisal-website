@@ -10,6 +10,7 @@ import { cache } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import BookDetailClient from './book-detail-client';
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import { releaseExpiredBookHolds } from '@/lib/books-server';
 import {
   BOOK_CARD_COLUMNS,
   BOOK_KEYWORDS,
@@ -48,7 +49,7 @@ const getBook = cache(async (slug: string): Promise<PublicBook | null> => {
 });
 
 /**
- * A sold / removed copy keeps its URL (shared links, Instagram posts, Google)
+ * A held / sold / removed copy keeps its URL (shared links, Instagram posts, Google)
  * and shows "No longer available" + similar books instead of a 404. anon RLS
  * only returns published rows, so this read uses the service-role client
  * and selects only the public columns.
@@ -59,7 +60,7 @@ const getGoneBook = cache(async (slug: string): Promise<PublicBook | null> => {
     .from('book_items')
     .select(BOOK_PUBLIC_COLUMNS)
     .eq('published_slug', slug)
-    .in('status', ['sold', 'archived'])
+    .in('status', ['held', 'sold', 'archived'])
     .maybeSingle();
   return (data as unknown as PublicBook) ?? null;
 });
@@ -67,6 +68,11 @@ const getGoneBook = cache(async (slug: string): Promise<PublicBook | null> => {
 async function getRelated(book: PublicBook): Promise<{ byAuthor: PublicBook[]; inCategory: PublicBook[] }> {
   const supabase = anon();
   if (!supabase) return { byAuthor: [], inCategory: [] };
+  const cats = book.published_categories?.length
+    ? book.published_categories
+    : book.published_category
+      ? [book.published_category]
+      : [];
   const [a, c] = await Promise.all([
     book.published_author
       ? supabase
@@ -78,20 +84,26 @@ async function getRelated(book: PublicBook): Promise<{ byAuthor: PublicBook[]; i
           .order('published_at', { ascending: false })
           .limit(8)
       : Promise.resolve({ data: [] }),
-    book.published_category
+    // "You might also like": any book sharing at least one category.
+    cats.length
       ? supabase
           .from('book_items')
           .select(BOOK_CARD_COLUMNS)
           .eq('status', 'published')
-          .eq('published_category', book.published_category)
+          .overlaps('published_categories', cats)
           .neq('id', book.id)
           .order('published_at', { ascending: false })
-          .limit(8)
+          .limit(24)
       : Promise.resolve({ data: [] }),
   ]);
-  const byAuthor = ((a.data ?? []) as unknown as PublicBook[]);
+  const byAuthor = (a.data ?? []) as unknown as PublicBook[];
   const authorIds = new Set(byAuthor.map((b) => b.id));
-  const inCategory = ((c.data ?? []) as unknown as PublicBook[]).filter((b) => !authorIds.has(b.id));
+  // Most categories in common first, then newest (stable sort keeps recency).
+  const shared = (b: PublicBook) => (b.published_categories ?? []).filter((x) => cats.includes(x)).length;
+  const inCategory = ((c.data ?? []) as unknown as PublicBook[])
+    .filter((b) => !authorIds.has(b.id))
+    .sort((x, y) => shared(y) - shared(x))
+    .slice(0, 12);
   return { byAuthor, inCategory };
 }
 
@@ -127,6 +139,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function BookPage({ params }: Props) {
+  await releaseExpiredBookHolds();
   const book = await getBook(params.slug);
   if (!book) {
     const gone = await getGoneBook(params.slug);
@@ -165,6 +178,7 @@ export default async function BookPage({ params }: Props) {
         : 'https://schema.org/Paperback',
     }),
     ...(book.published_category && { category: book.published_category }),
+    ...(book.published_categories?.length && { genre: book.published_categories }),
     offers: {
       '@type': 'Offer',
       url,

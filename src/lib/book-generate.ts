@@ -11,7 +11,7 @@ import {
   BOOK_PROMPT_VERSION,
   buildBookListingPrompt,
 } from '@/lib/book-prompt';
-import { BOOK_CATEGORY_NAMES, bookPhotoUrl, isValidIsbn, normalizeIsbn } from '@/lib/books';
+import { bookPhotoUrl, cleanBookCategories, isValidIsbn, normalizeIsbn } from '@/lib/books';
 import { writeBookAudit } from '@/lib/books-server';
 
 export interface GenerateResult {
@@ -23,7 +23,7 @@ interface AiListing {
   title: string;
   subtitle: string | null;
   author: string | null;
-  category: string;
+  categories: string[];
   format: string | null;
   language: string | null;
   series_name: string | null;
@@ -54,8 +54,10 @@ function validateListing(raw: unknown): AiListing {
   const summary = nullableStr(o.summary, 2000);
   if (!title) throw new Error('missing title');
   if (!summary) throw new Error('missing summary');
-  const category =
-    typeof o.category === 'string' && BOOK_CATEGORY_NAMES.includes(o.category) ? o.category : 'Other';
+  // v2 returns `categories`; tolerate a v1-style single `category` too.
+  let categories = cleanBookCategories(o.categories);
+  if (categories.length === 0) categories = cleanBookCategories([o.category]);
+  if (categories.length === 0) categories = ['Other'];
   const confidence =
     typeof o.confidence === 'number' && o.confidence >= 0 && o.confidence <= 1 ? o.confidence : 0.5;
   const seriesNumber =
@@ -64,7 +66,7 @@ function validateListing(raw: unknown): AiListing {
     title,
     subtitle: nullableStr(o.subtitle),
     author: nullableStr(o.author),
-    category,
+    categories,
     format: nullableStr(o.format, 40),
     language: nullableStr(o.language, 40),
     series_name: nullableStr(o.series_name),
@@ -78,7 +80,7 @@ function validateListing(raw: unknown): AiListing {
   };
 }
 
-async function readIsbnFromPhoto(client: Anthropic, backUrl: string): Promise<string | null> {
+export async function readIsbnFromPhoto(client: Anthropic, backUrl: string): Promise<string | null> {
   try {
     const msg = await client.messages.create({
       model: CLAUDE_MODEL,
@@ -130,7 +132,8 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
   const flags: string[] = [];
 
   // 1. ISBN — worker's typed/scanned value first, else read the back photo.
-  let isbn = normalizeIsbn(book.worker_isbn);
+  // Admin correction wins over what the worker scanned/typed.
+  let isbn = normalizeIsbn(book.admin_isbn ?? book.worker_isbn);
   if (!isValidIsbn(isbn)) {
     isbn = (await readIsbnFromPhoto(client, book.worker_photo_back_url)) ?? '';
     if (!isbn) flags.push('isbn_unreadable');
@@ -220,7 +223,8 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
       ai_title: listing.title,
       ai_subtitle: listing.subtitle,
       ai_author: listing.author ?? lookup?.authors?.join(', ') ?? null,
-      ai_category: listing.category,
+      ai_category: listing.categories[0],
+      ai_categories: listing.categories,
       ai_format: listing.format,
       ai_language: listing.language,
       ai_series_name: listing.series_name,

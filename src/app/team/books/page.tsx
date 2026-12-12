@@ -58,9 +58,14 @@ export default function TeamBooksPage() {
   const [workerName, setWorkerName] = useState('');
 
   const [photos, setPhotos] = useState<Record<Slot, string>>({ back: '', front: '', extra: '' });
-  const [uploadingSlot, setUploadingSlot] = useState<Slot | null>(null);
+  // Per-slot upload state: the worker can shoot the next photo while the
+  // previous one compresses + uploads in the background (2026-12-12).
+  const [uploading, setUploading] = useState<Record<Slot, boolean>>({ back: false, front: false, extra: false });
+  const [previews, setPreviews] = useState<Record<Slot, string>>({ back: '', front: '', extra: '' });
+  const [isbnBusy, setIsbnBusy] = useState(false);
+  const [bookPreview, setBookPreview] = useState<{ title: string | null; author: string | null; found: boolean } | null>(null);
   const [isbn, setIsbn] = useState('');
-  const [isbnSource, setIsbnSource] = useState<'' | 'scanned' | 'typed'>('');
+  const [isbnSource, setIsbnSource] = useState<'' | 'scanned' | 'ai' | 'typed'>('');
   const [grade, setGrade] = useState<BookGrade | ''>('');
   const [price, setPrice] = useState('');
   const [note, setNote] = useState('');
@@ -145,23 +150,68 @@ export default function TeamBooksPage() {
     setStep('upload');
   };
 
+  // Look up an ISBN (typed / scanned) or read it off the back photo, so the
+  // worker sees the number AND the title before saving.
+  const previewIsbn = useCallback(async (input: { isbn?: string; photo_url?: string }) => {
+    const token = sessionStorage.getItem(SHOP_TOKEN_KEY);
+    if (!token) return;
+    setIsbnBusy(true);
+    try {
+      const res = await fetch('/api/team/books/isbn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(input),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (data.isbn) {
+        setIsbn((cur) => (input.photo_url && cur ? cur : data.isbn));
+        if (input.photo_url) setIsbnSource((cur) => (cur === 'typed' ? cur : 'ai'));
+        setBookPreview({ title: data.title, author: data.author, found: !!data.title });
+      } else if (input.isbn) {
+        setBookPreview({ title: null, author: null, found: false });
+      }
+    } catch {
+      /* preview is a convenience — the background job still reads the ISBN */
+    }
+    setIsbnBusy(false);
+  }, []);
+
+  // Typed / Bluetooth-scanned ISBN → look it up once it's a valid number.
+  useEffect(() => {
+    if (isbnSource !== 'typed' && isbnSource !== 'scanned') return;
+    const n = normalizeIsbn(isbn);
+    if (!isValidIsbn(n)) {
+      setBookPreview(null);
+      return;
+    }
+    const tmr = setTimeout(() => previewIsbn({ isbn: n }), 400);
+    return () => clearTimeout(tmr);
+  }, [isbn, isbnSource, previewIsbn]);
+
   // Photos are PERMANENT once uploaded (same rule as furniture — never
   // auto-delete from Cloudinary).
   const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>, slot: Slot) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setUploadingSlot(slot);
     setError('');
     setSuccess(false);
+    setUploading((u) => ({ ...u, [slot]: true }));
+    setPhotos((p) => ({ ...p, [slot]: '' }));
+    // Show the photo instantly; the upload carries on behind it.
+    setPreviews((p) => {
+      if (p[slot]) URL.revokeObjectURL(p[slot]);
+      return { ...p, [slot]: URL.createObjectURL(file) };
+    });
 
-    if (slot === 'back' && !isbn) {
-      const found = await detectIsbnOnDevice(file);
+    // On-device barcode read (Android Chrome) runs alongside the upload.
+    const onDevice = slot === 'back' && !normalizeIsbn(isbn) ? detectIsbnOnDevice(file) : Promise.resolve(null);
+    void onDevice.then((found) => {
       if (found) {
-        setIsbn(found);
-        setIsbnSource('scanned');
+        setIsbn((cur) => cur || found);
+        setIsbnSource((cur) => cur || 'scanned');
       }
-    }
+    });
 
     let payload: Blob = file;
     try {
@@ -185,23 +235,34 @@ export default function TeamBooksPage() {
         { method: 'POST', body: form }
       );
       const data = await res.json();
-      if (data.secure_url) setPhotos((p) => ({ ...p, [slot]: data.secure_url }));
-      else setError('Photo upload failed. Try again.');
+      if (data.secure_url) {
+        setPhotos((p) => ({ ...p, [slot]: data.secure_url }));
+        // No ISBN from the phone? Have the AI read it off the photo now.
+        if (slot === 'back' && !(await onDevice)) void previewIsbn({ photo_url: data.secure_url });
+      } else {
+        setError('Photo upload failed. Retake that photo.');
+      }
     } catch {
-      setError('Photo upload failed. Check internet and try again.');
+      setError('Photo upload failed. Check internet and retake that photo.');
     }
-    setUploadingSlot(null);
+    setUploading((u) => ({ ...u, [slot]: false }));
   };
 
   const priceNum = Number(price);
   const priceValid = price.trim() !== '' && Number.isInteger(priceNum) && priceNum >= 1;
   const isbnNorm = normalizeIsbn(isbn);
   const isbnInvalid = isbnNorm.length > 0 && !isValidIsbn(isbnNorm);
+  const anyUploading = uploading.back || uploading.front || uploading.extra;
   const canSubmit =
-    !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !uploadingSlot && !submitting;
+    !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !anyUploading && !submitting;
 
   const resetForm = () => {
     setPhotos({ back: '', front: '', extra: '' });
+    setPreviews((p) => {
+      Object.values(p).forEach((u) => u && URL.revokeObjectURL(u));
+      return { back: '', front: '', extra: '' };
+    });
+    setBookPreview(null);
     setIsbn('');
     setIsbnSource('');
     setGrade('');
@@ -318,44 +379,52 @@ export default function TeamBooksPage() {
     );
   }
 
-  const PhotoSlot = ({ slot, label, hint, required }: { slot: Slot; label: string; hint: string; required?: boolean }) => (
-    <div>
-      <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">
-        {label} {required ? <span className="text-red-500">*</span> : <span className="text-gray-400">(optional)</span>}
-      </p>
-      {photos[slot] ? (
-        <div className="relative aspect-[3/4] rounded-xl overflow-hidden bg-gray-100">
-          <img src={photos[slot]} alt={label} className="w-full h-full object-cover" />
-          <button
-            onClick={() => setPhotos((p) => ({ ...p, [slot]: '' }))}
-            className="absolute top-2 right-2 bg-black/70 text-white rounded-full p-1.5"
-            aria-label={`Remove ${label}`}
-          >
-            <X size={16} />
-          </button>
-        </div>
-      ) : (
-        <label className="flex flex-col items-center justify-center aspect-[3/4] rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 cursor-pointer text-center p-2">
-          {uploadingSlot === slot ? (
-            <Loader2 className="animate-spin text-gray-500" />
-          ) : (
-            <>
-              <Camera className="text-gray-500" />
-              <span className="text-xs text-gray-500 mt-2">{hint}</span>
-            </>
-          )}
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            disabled={!!uploadingSlot}
-            onChange={(e) => handlePhoto(e, slot)}
-          />
-        </label>
-      )}
-    </div>
-  );
+  const PhotoSlot = ({ slot, label, hint, required }: { slot: Slot; label: string; hint: string; required?: boolean }) => {
+    const shown = previews[slot] || photos[slot];
+    return (
+      <div>
+        <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">
+          {label} {required ? <span className="text-red-500">*</span> : <span className="text-gray-400">(optional)</span>}
+        </p>
+        {shown ? (
+          <div className="relative aspect-[3/4] rounded-xl overflow-hidden bg-gray-100">
+            <img src={shown} alt={label} className="w-full h-full object-cover" />
+            {uploading[slot] ? (
+              <span className="absolute bottom-1 inset-x-1 text-[10px] font-bold text-center bg-black/70 text-white rounded py-0.5 inline-flex items-center justify-center gap-1">
+                <Loader2 size={10} className="animate-spin" /> Uploading
+              </span>
+            ) : photos[slot] ? (
+              <span className="absolute bottom-1 inset-x-1 text-[10px] font-bold text-center bg-green-600 text-white rounded py-0.5">✓ Uploaded</span>
+            ) : (
+              <span className="absolute bottom-1 inset-x-1 text-[10px] font-bold text-center bg-red-600 text-white rounded py-0.5">Failed — retake</span>
+            )}
+            <label className="absolute top-2 right-2 bg-black/70 text-white rounded-full p-1.5 cursor-pointer" aria-label={`Retake ${label}`}>
+              <Camera size={14} />
+              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handlePhoto(e, slot)} />
+            </label>
+            {!uploading[slot] && (
+              <button
+                onClick={() => {
+                  setPhotos((p) => ({ ...p, [slot]: '' }));
+                  setPreviews((p) => ({ ...p, [slot]: '' }));
+                }}
+                className="absolute top-2 left-2 bg-black/70 text-white rounded-full p-1.5"
+                aria-label={`Remove ${label}`}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <label className="flex flex-col items-center justify-center aspect-[3/4] rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 cursor-pointer text-center p-2">
+            <Camera className="text-gray-500" />
+            <span className="text-xs text-gray-500 mt-2">{hint}</span>
+            <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handlePhoto(e, slot)} />
+          </label>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-white pb-32">
@@ -398,13 +467,29 @@ export default function TeamBooksPage() {
               setIsbnSource('typed');
             }}
             inputMode="numeric"
-            placeholder="978… — or leave empty, AI reads it from the photo"
+            placeholder="Fills in after the back photo — or type it"
             className={`w-full px-4 py-3 rounded-lg border text-lg tracking-wider ${isbnInvalid ? 'border-red-400' : 'border-gray-300'}`}
           />
-          {isbnSource === 'scanned' && <p className="text-xs text-green-700 mt-1">✓ Read from the barcode photo</p>}
+          {isbnBusy && (
+            <p className="text-xs text-gray-600 mt-1 inline-flex items-center gap-1">
+              <Loader2 size={12} className="animate-spin" /> Reading the barcode…
+            </p>
+          )}
+          {!isbnBusy && bookPreview?.found && (
+            <p className="text-sm text-green-800 mt-1">
+              ✓ <b>{bookPreview.title}</b>
+              {bookPreview.author ? ` — ${bookPreview.author}` : ''}
+              <span className="block text-xs text-gray-500">Wrong book? Fix the number above.</span>
+            </p>
+          )}
+          {!isbnBusy && bookPreview && !bookPreview.found && isValidIsbn(isbnNorm) && (
+            <p className="text-xs text-orange-700 mt-1">
+              Number looks valid but the book isn&apos;t in the online catalogue — that&apos;s OK, save it anyway.
+            </p>
+          )}
           {isbnInvalid && <p className="text-xs text-red-600 mt-1">That number is not a valid ISBN. Check it or clear the box.</p>}
-          {!isbn && photos.back && (
-            <p className="text-xs text-gray-500 mt-1">Couldn&apos;t read it on this phone — the AI will read it from the photo.</p>
+          {!isbn && photos.back && !isbnBusy && (
+            <p className="text-xs text-gray-500 mt-1">Couldn&apos;t read the barcode. Type the number under it (starts with 978), or save without it.</p>
           )}
         </div>
 

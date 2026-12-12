@@ -76,7 +76,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // the table doesn't exist yet the query errors and books are skipped.
   const { data: bookRows } = await supabase
     .from('book_items')
-    .select('published_slug, published_category, updated_at')
+    .select('published_slug, published_categories, updated_at')
     .eq('status', 'published');
 
   const bookEntries: MetadataRoute.Sitemap = (bookRows || [])
@@ -88,7 +88,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.6,
     }));
 
-  const bookCats = new Set((bookRows || []).map((b) => b.published_category));
+  const bookCats = new Set((bookRows || []).flatMap((b) => b.published_categories ?? []));
   const bookCategoryEntries: MetadataRoute.Sitemap = BOOK_CATEGORIES.filter((c) =>
     bookCats.has(c.name),
   ).map((c) => ({

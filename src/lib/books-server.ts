@@ -66,3 +66,18 @@ export async function rescueStuckBooks(): Promise<number> {
   }
   return data?.length ?? 0;
 }
+
+/**
+ * Put books from expired 12-hour holds back on sale (migration 027).
+ * Cheap; called by the public /books pages, the admin API and every new
+ * order instead of a cron. Never throws — a failure just means holds are
+ * released on the next call.
+ */
+export async function releaseExpiredBookHolds(): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.rpc('release_expired_book_holds');
+    if (error) console.error('[books] release holds failed:', error.message);
+  } catch (err) {
+    console.error('[books] release holds threw:', err);
+  }
+}

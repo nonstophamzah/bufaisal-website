@@ -106,3 +106,42 @@ describe('filters in the URL', () => {
     expect(booksHref(junk)).toBe('/books');
   });
 });
+
+import { cleanBookCategories, normalizeUaeMobile, MAX_BOOK_CATEGORIES } from '@/lib/books';
+
+describe('multi-category', () => {
+  it('keeps known categories, order, no duplicates, max 4', () => {
+    expect(cleanBookCategories(['Young Adult', 'Romance', 'Romance', 'Nonsense', 'Fiction'])).toEqual([
+      'Young Adult',
+      'Romance',
+      'Fiction',
+    ]);
+    expect(cleanBookCategories(['Fiction', 'Romance', 'Horror', 'Humor', 'Classics']).length).toBe(MAX_BOOK_CATEGORIES);
+    expect(cleanBookCategories('Fiction')).toEqual([]);
+  });
+});
+
+describe('UAE mobile', () => {
+  it('accepts common formats and normalizes to +971', () => {
+    expect(normalizeUaeMobile('050 123 4567')).toBe('+971501234567');
+    expect(normalizeUaeMobile('+971 50 123 4567')).toBe('+971501234567');
+    expect(normalizeUaeMobile('00971501234567')).toBe('+971501234567');
+    expect(normalizeUaeMobile('501234567')).toBe('+971501234567');
+  });
+  it('rejects non-mobiles', () => {
+    expect(normalizeUaeMobile('06 123 4567')).toBeNull();
+    expect(normalizeUaeMobile('12345')).toBeNull();
+  });
+});
+
+describe('order number in the WhatsApp message', () => {
+  it('rides on the first line next to the routing marker', () => {
+    const url = buildCartWhatsAppUrl(
+      [{ id: 'a', slug: 'x-abc123', title: 'T', author: null, price: 10, condition: 'Good', photo: null }],
+      { name: 'Sara', phone: '+971501234567', method: 'pickup', orderNo: 'FB-1042' }
+    );
+    const text = new URL(url).searchParams.get('text') ?? '';
+    expect(text.split('\n')[0]).toBe('📚 BOOK ORDER FB-1042');
+    expect(text).toContain('📞 +971501234567');
+  });
+});

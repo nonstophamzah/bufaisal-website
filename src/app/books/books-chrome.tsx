@@ -6,35 +6,66 @@
 /* eslint-disable @next/next/no-img-element */
 
 import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { BookOpen, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useLang } from '@/lib/lang';
 import { useBookCart } from '@/lib/book-cart';
 import { bookPhotoUrl } from '@/lib/books';
 
+/** Height of the books bar under the navbar. */
+const BAR_H = 44;
+/**
+ * The shared Navbar is ~95px, not 64px: it carries a trust strip
+ * ("Delivery in All Emirates…") under the black bar. A hard-coded top-16
+ * put the cart bar BEHIND that strip on mobile and desktop (2026-12-12).
+ * So we measure the nav's real bottom and follow it (it also grows when
+ * its search box opens).
+ */
+const NAV_FALLBACK = 95;
+
+function useNavBottom(): number {
+  const [bottom, setBottom] = useState(NAV_FALLBACK);
+  useEffect(() => {
+    const nav = document.querySelector('nav');
+    if (!nav) return;
+    const update = () => setBottom(Math.round(nav.getBoundingClientRect().bottom));
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(nav);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+  return bottom;
+}
+
 export function BooksHeader() {
   const { t } = useLang();
   const { count, setDrawerOpen } = useBookCart();
+  const navBottom = useNavBottom();
   return (
-    <div className="fixed top-16 inset-x-0 z-40 bg-yellow border-b border-black/10">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-11 flex items-center justify-between">
-        <Link href="/books" className="font-heading text-sm inline-flex items-center gap-1.5">
-          <BookOpen size={16} /> {t('BUFAISAL BOOKS', 'كتب بوفيصل')}
-        </Link>
-        <button
-          onClick={() => setDrawerOpen(true)}
-          className="relative inline-flex items-center gap-1.5 text-sm font-bold"
-          aria-label={t(`Cart, ${count} books`, `السلة، ${count} كتب`)}
-        >
-          <ShoppingBag size={20} />
-          <span className="hidden sm:inline">{t('Cart', 'السلة')}</span>
-          {count > 0 && (
-            <span className="absolute -top-2 -right-2.5 sm:static min-w-[20px] h-5 px-1 rounded-full bg-black text-yellow text-[11px] leading-5 text-center">
-              {count}
-            </span>
-          )}
-        </button>
+    <>
+      {/* Spacer so page content starts below navbar + books bar. */}
+      <div aria-hidden style={{ height: navBottom + BAR_H }} />
+      <div className="fixed inset-x-0 z-40 bg-yellow border-b border-black/10 shadow-sm" style={{ top: navBottom, height: BAR_H }}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between">
+          <Link href="/books" className="font-heading text-sm inline-flex items-center gap-1.5">
+            <BookOpen size={16} /> {t('BUFAISAL BOOKS', 'كتب بوفيصل')}
+          </Link>
+          <button
+            onClick={() => setDrawerOpen(true)}
+            className="relative inline-flex items-center gap-2 text-sm font-bold bg-black text-yellow rounded-full ps-3 pe-3 py-1.5"
+            aria-label={t(`Cart, ${count} books`, `السلة، ${count} كتب`)}
+          >
+            <ShoppingBag size={18} />
+            <span>{t('Cart', 'السلة')}</span>
+            <span className="min-w-[20px] h-5 px-1 rounded-full bg-yellow text-black text-[11px] leading-5 text-center">{count}</span>
+          </button>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

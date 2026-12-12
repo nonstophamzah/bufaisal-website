@@ -1,8 +1,11 @@
 'use client';
 
-// /books/cart — review the cart, enter order details, send ONE WhatsApp
-// message. No order table, no holds, no delivery fee quoted (2026-12-11):
-// staff confirm availability + delivery in the chat.
+// /books/cart — review the cart, enter order details, then:
+//   1. POST /api/books/orders → saves the order + HOLDS the books for
+//      BOOK_HOLD_HOURS (they disappear from the site for everyone else),
+//   2. confirmation screen with the order number + a tap-to-open WhatsApp
+//      button (a user tap, so mobile browsers never block the app switch).
+// No delivery fee is quoted (2026-12-11) — staff confirm it in the chat.
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -12,7 +15,16 @@ import { CheckCircle2, MessageCircle, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/lang';
 import { useBookCart } from '@/lib/book-cart';
 import { getRefCode } from '@/lib/attribution';
-import { UAE_EMIRATES, bookPhotoUrl, buildCartWhatsAppUrl, type CartOrderDetails } from '@/lib/books';
+import { REF_SHORT, type RefCode } from '@/lib/attribution';
+import {
+  BOOK_HOLD_HOURS,
+  UAE_EMIRATES,
+  bookPhotoUrl,
+  buildCartWhatsAppUrl,
+  normalizeUaeMobile,
+  type CartBook,
+  type CartOrderDetails,
+} from '@/lib/books';
 import { trackBookOrderSent } from '../book-tracking';
 
 const DETAILS_KEY = 'bufaisal_books_order_details_v1';
@@ -25,7 +37,10 @@ export default function BooksCartPage() {
   const [emirate, setEmirate] = useState('');
   const [area, setArea] = useState('');
   const [note, setNote] = useState('');
-  const [sentUrl, setSentUrl] = useState<string | null>(null);
+  const [phone, setPhone] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [placed, setPlaced] = useState<{ orderNo: string; url: string; items: CartBook[]; subtotal: number } | null>(null);
 
   const { refreshAvailability } = cart;
   useEffect(() => {
@@ -33,6 +48,7 @@ export default function BooksCartPage() {
     try {
       const saved = JSON.parse(window.localStorage.getItem(DETAILS_KEY) ?? '{}');
       if (saved.name) setName(saved.name);
+      if (saved.phone) setPhone(saved.phone);
       if (saved.emirate) setEmirate(saved.emirate);
       if (saved.area) setArea(saved.area);
       if (saved.method === 'pickup' || saved.method === 'delivery') setMethod(saved.method);
@@ -42,61 +58,103 @@ export default function BooksCartPage() {
   }, [refreshAvailability]);
 
   const available = cart.items.filter((b) => !cart.unavailable.has(b.id));
-  const valid = available.length > 0 && name.trim().length > 1 && (method === 'pickup' || (emirate && area.trim()));
+  const phoneOk = !!normalizeUaeMobile(phone);
+  const valid =
+    available.length > 0 && name.trim().length > 1 && phoneOk && (method === 'pickup' || (emirate && area.trim()));
 
-  const send = () => {
-    if (!valid) return;
+  const placeOrder = async () => {
+    if (!valid || submitting) return;
+    setSubmitting(true);
+    setError('');
+    const ref = getRefCode();
     const details: CartOrderDetails = {
       name: name.trim(),
+      phone: normalizeUaeMobile(phone) ?? phone,
       method,
       emirate: method === 'delivery' ? emirate : undefined,
       area: method === 'delivery' ? area.trim() : undefined,
       note: note.trim() || undefined,
     };
     try {
-      window.localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: details.name, method, emirate, area: details.area }));
+      window.localStorage.setItem(
+        DETAILS_KEY,
+        JSON.stringify({ name: details.name, phone, method, emirate, area: details.area })
+      );
     } catch {
       /* ignore */
     }
-    const url = buildCartWhatsAppUrl(available, details, getRefCode());
-    trackBookOrderSent(available.length, cart.subtotal);
-    setSentUrl(url);
-    window.open(url, '_blank', 'noopener,noreferrer');
+    try {
+      const res = await fetch('/api/books/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          book_ids: available.map((b) => b.id),
+          ...details,
+          source: ref ? REF_SHORT[ref as RefCode] : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409) {
+        await cart.refreshAvailability();
+        setError(t('Some books were just reserved by another customer. They are greyed out above — remove them and try again.', 'تم حجز بعض الكتب للتو من عميل آخر. أزلها وحاول مرة أخرى.'));
+      } else if (!res.ok || !data.order_no) {
+        setError(data.error || t('Could not save your order. Please try again.', 'تعذر حفظ الطلب. حاول مرة أخرى.'));
+      } else {
+        const url = buildCartWhatsAppUrl(available, { ...details, orderNo: data.order_no }, ref);
+        trackBookOrderSent(available.length, cart.subtotal);
+        setPlaced({ orderNo: data.order_no, url, items: available, subtotal: cart.subtotal });
+        cart.clear();
+        window.scrollTo({ top: 0 });
+      }
+    } catch {
+      setError(t('No connection. Please try again.', 'لا يوجد اتصال. حاول مرة أخرى.'));
+    }
+    setSubmitting(false);
   };
 
-  // After sending: keep a way back to WhatsApp in case it didn't open.
-  if (sentUrl) {
+  // Order saved + books held → confirmation. The WhatsApp button is a real
+  // tap (mobile browsers block app switches that aren't user-initiated).
+  if (placed) {
     return (
-      <div className="pt-32 pb-16 px-4 max-w-md mx-auto text-center space-y-4">
+      <div className="pt-5 pb-16 px-4 max-w-md mx-auto text-center space-y-4">
         <CheckCircle2 className="mx-auto text-green-600" size={48} />
-        <h1 className="font-heading text-2xl">{t('ORDER SENT TO WHATSAPP', 'تم إرسال الطلب عبر واتساب')}</h1>
-        <p className="text-gray-600">
+        <h1 className="font-heading text-2xl">
+          {t(`ORDER ${placed.orderNo} RECEIVED`, `تم استلام الطلب ${placed.orderNo}`)}
+        </h1>
+        <p className="text-gray-700">
           {t(
-            'Press send in WhatsApp if you haven’t yet. Our team will confirm your books and delivery there.',
-            'اضغط إرسال في واتساب إن لم تفعل. سيؤكد فريقنا الكتب والتوصيل هناك.'
+            `Your ${placed.items.length} book${placed.items.length === 1 ? ' is' : 's are'} reserved for ${BOOK_HOLD_HOURS} hours.`,
+            `تم حجز كتبك (${placed.items.length}) لمدة ${BOOK_HOLD_HOURS} ساعة.`
           )}
         </p>
-        <a href={sentUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#25D366] text-white font-bold">
-          <MessageCircle size={18} /> {t('Open WhatsApp again', 'افتح واتساب مرة أخرى')}
+        <p className="font-bold">{t('Last step: send the order on WhatsApp so our team can confirm it.', 'الخطوة الأخيرة: أرسل الطلب عبر واتساب ليؤكده فريقنا.')}</p>
+        <a
+          href={placed.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-center gap-2 w-full py-4 rounded-lg bg-[#25D366] text-white font-bold text-lg"
+        >
+          <MessageCircle size={20} /> {t('Send order on WhatsApp', 'أرسل الطلب عبر واتساب')}
         </a>
-        <div className="flex flex-col gap-2 pt-4">
-          <button
-            onClick={() => {
-              cart.clear();
-              setSentUrl(null);
-            }}
-            className="underline text-sm"
-          >
-            {t('I sent it — clear my cart', 'أرسلته — امسح السلة')}
-          </button>
-          <Link href="/books" className="underline text-sm">{t('Keep browsing', 'متابعة التصفح')}</Link>
+        <div className="text-start border rounded-lg p-3 space-y-1 text-sm">
+          {placed.items.map((b) => (
+            <div key={b.id} className="flex justify-between gap-2">
+              <span className="line-clamp-1">{b.title}</span>
+              <span className="whitespace-nowrap">AED {b.price}</span>
+            </div>
+          ))}
+          <div className="flex justify-between font-bold border-t pt-1">
+            <span>{t('Books subtotal', 'مجموع الكتب')}</span>
+            <span>AED {placed.subtotal}</span>
+          </div>
         </div>
+        <Link href="/books" className="inline-block underline text-sm">{t('Keep browsing', 'متابعة التصفح')}</Link>
       </div>
     );
   }
 
   return (
-    <div className="pt-32 pb-16">
+    <div className="pt-5 pb-16">
       <div className="max-w-2xl mx-auto px-4 space-y-6">
         <h1 className="font-heading text-2xl">{t('YOUR ORDER', 'طلبك')}</h1>
 
@@ -142,6 +200,20 @@ export default function BooksCartPage() {
                 {t('Your name', 'الاسم')}
                 <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 font-normal" />
               </label>
+              <label className="block text-sm font-bold">
+                {t('UAE mobile number', 'رقم الجوال')}
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="05X XXX XXXX"
+                  className={`mt-1 w-full px-3 py-3 rounded-lg border font-normal ${phone && !phoneOk ? 'border-red-400' : 'border-gray-300'}`}
+                />
+                {phone && !phoneOk && (
+                  <span className="text-xs text-red-600 font-normal">{t('Enter a UAE mobile like 050 123 4567', 'أدخل رقماً إماراتياً مثل 050 123 4567')}</span>
+                )}
+              </label>
 
               <div className="grid grid-cols-2 gap-2">
                 {(['delivery', 'pickup'] as const).map((m) => (
@@ -180,17 +252,19 @@ export default function BooksCartPage() {
 
               <p className="text-xs text-gray-500">
                 {t(
-                  'Our team will confirm availability and delivery on WhatsApp before you pay.',
-                  'سيؤكد فريقنا التوفر والتوصيل عبر واتساب قبل الدفع.'
+                  `Your books will be reserved for ${BOOK_HOLD_HOURS} hours. Our team confirms the order and delivery on WhatsApp before you pay.`,
+                  `سيتم حجز كتبك لمدة ${BOOK_HOLD_HOURS} ساعة. يؤكد فريقنا الطلب والتوصيل عبر واتساب قبل الدفع.`
                 )}
               </p>
 
+              {error && <div className="rounded-lg bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-sm">{error}</div>}
+
               <button
-                onClick={send}
-                disabled={!valid}
-                className="w-full inline-flex items-center justify-center gap-2 py-4 rounded-lg bg-[#25D366] text-white font-bold text-lg disabled:opacity-40"
+                onClick={placeOrder}
+                disabled={!valid || submitting}
+                className="w-full inline-flex items-center justify-center gap-2 py-4 rounded-lg bg-black text-yellow font-bold text-lg disabled:opacity-40"
               >
-                <MessageCircle size={20} /> {t('Send order on WhatsApp', 'أرسل الطلب عبر واتساب')}
+                {submitting ? t('Reserving your books…', 'جارٍ حجز كتبك…') : t('Reserve books & continue', 'احجز الكتب وتابع')}
               </button>
             </section>
           </>

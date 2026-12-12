@@ -8,7 +8,7 @@
 
 import { REF_SHORT, type RefCode } from '@/lib/attribution';
 
-export type BookStatus = 'processing' | 'pending' | 'published' | 'sold' | 'archived';
+export type BookStatus = 'processing' | 'pending' | 'published' | 'held' | 'sold' | 'archived';
 export type BookGrade = 'Excellent' | 'Good' | 'Fair';
 
 export const BOOK_GRADES: BookGrade[] = ['Excellent', 'Good', 'Fair'];
@@ -39,23 +39,47 @@ export interface BookCategory {
   nameAr: string;
 }
 
-/** Category list. `name` is the value stored in ai_/admin_/published_category. */
+/**
+ * Category list. `name` is the value stored in *_category / *_categories.
+ * A book can sit in several (published_categories, first = primary) —
+ * e.g. ["Fiction", "Young Adult", "Romance"]. Order here = chip order.
+ */
 export const BOOK_CATEGORIES: BookCategory[] = [
   { slug: 'fiction', name: 'Fiction', nameAr: 'روايات وأدب' },
   { slug: 'non-fiction', name: 'Non-Fiction', nameAr: 'كتب غير روائية' },
+  { slug: 'romance', name: 'Romance', nameAr: 'روايات رومانسية' },
+  { slug: 'mystery-thriller', name: 'Mystery & Thriller', nameAr: 'غموض وإثارة' },
+  { slug: 'fantasy-sci-fi', name: 'Fantasy & Sci-Fi', nameAr: 'خيال وخيال علمي' },
+  { slug: 'horror', name: 'Horror', nameAr: 'رعب' },
+  { slug: 'humor', name: 'Humor', nameAr: 'كوميديا' },
+  { slug: 'classics', name: 'Classics', nameAr: 'كلاسيكيات' },
+  { slug: 'young-adult', name: 'Young Adult', nameAr: 'كتب اليافعين' },
+  { slug: 'children', name: "Children's Books", nameAr: 'كتب أطفال' },
   { slug: 'self-help', name: 'Self-Help', nameAr: 'تطوير الذات' },
   { slug: 'business', name: 'Business & Money', nameAr: 'أعمال ومال' },
   { slug: 'history-biography', name: 'History & Biography', nameAr: 'تاريخ وسير' },
   { slug: 'religion', name: 'Religion & Spirituality', nameAr: 'دين وروحانيات' },
-  { slug: 'children', name: "Children's Books", nameAr: 'كتب أطفال' },
-  { slug: 'young-adult', name: 'Young Adult', nameAr: 'كتب اليافعين' },
   { slug: 'cooking', name: 'Cooking & Food', nameAr: 'طبخ' },
   { slug: 'textbooks', name: 'Textbooks & Education', nameAr: 'كتب دراسية' },
   { slug: 'arabic', name: 'Arabic Books', nameAr: 'كتب عربية' },
   { slug: 'other', name: 'Other', nameAr: 'أخرى' },
 ];
 
+/** Max categories one book can carry. */
+export const MAX_BOOK_CATEGORIES = 4;
+
+/** Keep only known category names, de-duplicated, in the given order. */
+export function cleanBookCategories(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const out: string[] = [];
+  for (const c of input) {
+    if (typeof c === 'string' && BOOK_CATEGORY_NAMES_SET.has(c) && !out.includes(c)) out.push(c);
+  }
+  return out.slice(0, MAX_BOOK_CATEGORIES);
+}
+
 export const BOOK_CATEGORY_NAMES = BOOK_CATEGORIES.map((c) => c.name);
+const BOOK_CATEGORY_NAMES_SET = new Set(BOOK_CATEGORY_NAMES);
 
 export function getBookCategoryBySlug(slug: string | null | undefined): BookCategory | undefined {
   if (!slug) return undefined;
@@ -74,6 +98,7 @@ export const BOOK_PUBLIC_COLUMNS = [
   'published_subtitle',
   'published_author',
   'published_category',
+  'published_categories',
   'published_format',
   'published_language',
   'published_publisher',
@@ -105,6 +130,7 @@ export const BOOK_CARD_COLUMNS = [
   'published_title',
   'published_author',
   'published_category',
+  'published_categories',
   'published_slug',
   'published_price_aed',
   'published_condition_grade',
@@ -118,6 +144,7 @@ export interface PublicBook {
   published_subtitle?: string | null;
   published_author: string | null;
   published_category: string | null;
+  published_categories?: string[] | null;
   published_format?: string | null;
   published_language?: string | null;
   published_publisher?: string | null;
@@ -169,6 +196,9 @@ export interface BookItem extends Record<string, unknown> {
   ai_subtitle: string | null;
   ai_author: string | null;
   ai_category: string | null;
+  ai_categories: string[] | null;
+  admin_isbn: string | null;
+  admin_categories: string[] | null;
   ai_format: string | null;
   ai_language: string | null;
   ai_summary: string | null;
@@ -350,6 +380,9 @@ export interface CartBook {
 
 export interface CartOrderDetails {
   name: string;
+  phone?: string;
+  /** Set once the order is saved + books are held (FB-1042). */
+  orderNo?: string;
   method: 'delivery' | 'pickup';
   emirate?: string;
   area?: string;
@@ -368,7 +401,11 @@ export const UAE_EMIRATES = [
 export function buildCartWhatsAppUrl(items: CartBook[], d: CartOrderDetails, ref?: RefCode | string): string {
   const subtotal = items.reduce((s, b) => s + b.price, 0);
   const short = ref ? REF_SHORT[ref as RefCode] : undefined;
-  const lines: string[] = [BOOK_ORDER_MARKER, `Hi! I'd like to order ${items.length} book${items.length === 1 ? '' : 's'}:`, ''];
+  const lines: string[] = [
+    BOOK_ORDER_MARKER + (d.orderNo ? ` ${d.orderNo}` : ''),
+    `Hi! I'd like to order ${items.length} book${items.length === 1 ? '' : 's'}:`,
+    '',
+  ];
   items.forEach((b, i) => {
     // #code = slug suffix, so staff can tell two copies of the same title
     // apart (searchable in /admin/books).
@@ -376,6 +413,7 @@ export function buildCartWhatsAppUrl(items: CartBook[], d: CartOrderDetails, ref
   });
   lines.push('', `💰 Books subtotal: ${subtotal} AED`, '');
   lines.push(`👤 Name: ${d.name}`);
+  if (d.phone) lines.push(`📞 ${d.phone}`);
   if (d.method === 'pickup') {
     lines.push('🏪 Pickup at the Ajman shop');
   } else {
@@ -400,3 +438,16 @@ export const BOOK_KEYWORDS = [
   'كتب مستعملة الإمارات',
   'Bufaisal books',
 ];
+
+// ---------------------------------------------------------------------
+// Orders (migration 027) — checkout holds books for BOOK_HOLD_HOURS
+// ---------------------------------------------------------------------
+
+export const BOOK_HOLD_HOURS = 12;
+
+/** Loose UAE mobile check: 05XXXXXXXX, 5XXXXXXXX or +9715XXXXXXXX. */
+export function normalizeUaeMobile(raw: string): string | null {
+  const d = raw.replace(/[^0-9+]/g, '');
+  const m = d.match(/^(?:\+?971|00971|0)?(5\d{8})$/);
+  return m ? `+971${m[1]}` : null;
+}

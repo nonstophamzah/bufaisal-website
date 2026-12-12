@@ -6,12 +6,11 @@ import { useEffect, useState } from 'react';
 import Lightbox from 'yet-another-react-lightbox';
 import Zoom from 'yet-another-react-lightbox/plugins/zoom';
 import 'yet-another-react-lightbox/styles.css';
-import { ArrowLeft, Camera, Check, MessageCircle, ShoppingBag, Truck } from 'lucide-react';
+import { ArrowLeft, Camera, Check, ShoppingBag, Truck } from 'lucide-react';
 import { useLang } from '@/lib/lang';
-import { getRefCode } from '@/lib/attribution';
-import { trackViewContent, trackWhatsAppClick } from '@/lib/fbpixel';
+import { trackViewContent } from '@/lib/fbpixel';
 import { useBookCart } from '@/lib/book-cart';
-import { buildBookWhatsAppUrl, bookPhotoUrl, getBookCategoryByName, type PublicBook } from '@/lib/books';
+import { bookPhotoUrl, getBookCategoryByName, type PublicBook } from '@/lib/books';
 import BookCard from '../book-card';
 import { trackAddToCartBook } from '../book-tracking';
 
@@ -61,14 +60,19 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
     cart.setDrawerOpen(true);
   };
 
-  const onWhatsApp = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    e.currentTarget.href = buildBookWhatsAppUrl(book, getRefCode());
-    trackWhatsAppClick({ id: book.id, item_name: book.published_title ?? 'Book', sale_price: book.published_price_aed ?? 0 });
-  };
 
   const details: Array<[string, string | number | null | undefined]> = [
     [t('Author', 'المؤلف'), book.published_author],
-    [t('Category', 'التصنيف'), cat ? (isAr ? cat.nameAr : cat.name) : book.published_category],
+    [
+      t('Categories', 'التصنيفات'),
+      (book.published_categories?.length ? book.published_categories : [book.published_category])
+        .filter((c): c is string => !!c)
+        .map((c) => {
+          const k = getBookCategoryByName(c);
+          return k ? (isAr ? k.nameAr : k.name) : c;
+        })
+        .join(' · '),
+    ],
     [t('Language', 'اللغة'), book.published_language],
     [t('Format', 'الغلاف'), book.published_format],
     [t('Pages', 'عدد الصفحات'), book.published_page_count],
@@ -88,12 +92,11 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
   const summary = book.published_summary ?? '';
   const longSummary = summary.length > SUMMARY_CLAMP;
   const shownSummary = !longSummary || expanded ? summary : `${summary.slice(0, SUMMARY_CLAMP).replace(/\s+\S*$/, '')}…`;
-  const waHref = buildBookWhatsAppUrl(book);
 
   if (unavailable) {
     const similar = [...byAuthor, ...inCategory].slice(0, 10);
     return (
-      <div className="pt-32 pb-16">
+      <div className="pt-5 pb-16">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex gap-4 items-center p-4 rounded-xl border border-gray-200 bg-gray-50">
             {photos[0] && (
@@ -104,7 +107,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
             <div>
               <p className="font-bold">{book.published_title}</p>
               <p className="text-red-600 font-bold text-sm mt-1">{t('No longer available', 'لم يعد متوفراً')}</p>
-              <p className="text-sm text-gray-600">{t('This copy has been sold. Here are similar books.', 'تم بيع هذه النسخة. إليك كتب مشابهة.')}</p>
+              <p className="text-sm text-gray-600">{t('This copy has been sold or reserved by another customer. Here are similar books.', 'تم بيع هذه النسخة أو حجزها من عميل آخر. إليك كتب مشابهة.')}</p>
             </div>
           </div>
           {similar.length > 0 && (
@@ -125,7 +128,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
   }
 
   return (
-    <div className="pt-32 pb-28 md:pb-16">
+    <div className="pt-5 pb-28 md:pb-16">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         <Link
           href={cat ? `/books?category=${cat.slug}` : '/books'}
@@ -210,7 +213,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
               <p className="mt-2 text-sm text-gray-600 inline-flex items-center gap-1">
                 <Truck size={14} /> {t('Delivery across the UAE · Pickup in Ajman', 'توصيل لكل الإمارات · استلام من عجمان')}
               </p>
-              <div className="mt-4 hidden md:flex gap-2">
+              <div className="mt-4 hidden md:flex">
                 <button
                   onClick={addToCart}
                   className={`flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-lg font-bold ${inCart ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-black text-yellow'}`}
@@ -218,16 +221,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
                   {inCart ? <Check size={18} /> : <ShoppingBag size={18} />}
                   {inCart ? t('In cart — view cart', 'في السلة — عرض السلة') : t('Add to cart', 'أضف للسلة')}
                 </button>
-                <a
-                  href={waHref}
-                  onClick={onWhatsApp}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 inline-flex items-center justify-center gap-2 rounded-lg border-2 border-[#25D366] text-[#128C7E] font-bold"
-                  aria-label={t('Ask on WhatsApp', 'اسأل عبر واتساب')}
-                >
-                  <MessageCircle size={18} /> {t('Ask', 'اسأل')}
-                </a>
+
               </div>
             </div>
 
@@ -277,7 +271,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
         </div>
 
         <Shelf title={t(`More by ${book.published_author ?? ''}`, `المزيد من ${book.published_author ?? ''}`)} books={byAuthor} />
-        <Shelf title={t('More in this category', 'المزيد من هذا التصنيف')} books={inCategory} />
+        <Shelf title={t('You might also like', 'قد يعجبك أيضاً')} books={inCategory} />
       </div>
 
       {/* Mobile sticky bar */}
@@ -290,16 +284,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
           {inCart ? <Check size={18} /> : <ShoppingBag size={18} />}
           {inCart ? t('In cart', 'في السلة') : t('Add to cart', 'أضف للسلة')}
         </button>
-        <a
-          href={waHref}
-          onClick={onWhatsApp}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="p-3 rounded-lg bg-[#25D366] text-white"
-          aria-label={t('Ask on WhatsApp', 'اسأل عبر واتساب')}
-        >
-          <MessageCircle size={20} />
-        </a>
+
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-// Book listing prompt v1 (2026-12-10).
+// Book listing prompt v2 (2026-12-12: multiple categories). v1: 2026-12-10.
 //
 // Kept as a TS constant (not a .md read with fs) so it bundles into the
 // serverless function with no outputFileTracingIncludes change in
@@ -7,7 +7,7 @@
 
 import { BOOK_CATEGORY_NAMES } from '@/lib/books';
 
-export const BOOK_PROMPT_VERSION = 'book-listing-v1';
+export const BOOK_PROMPT_VERSION = 'book-listing-v2';
 
 export const BOOK_ISBN_EXTRACT_PROMPT = `You are reading the back cover of a used book photographed on a phone.
 Find the ISBN. It is usually printed above or below the barcode, starting with 978 or 979 (13 digits), or a 10-digit ISBN.
@@ -27,7 +27,8 @@ RULES
 - Facts (title, author, publisher, dates, page count) come from LOOKUP DATA first. Use the photos to confirm or fill gaps. If lookup data contradicts the cover photo, trust the photo and add the flag "lookup_mismatch".
 - NEVER invent facts. If you are not sure of a field, return null.
 - The summary must be ORIGINAL wording. Do NOT copy the publisher's description sentence by sentence — Google ranks duplicate text lower. 2–3 short paragraphs, 90–160 words total, simple English (many readers are non-native speakers). Say what the book is about and who will enjoy it. No spoilers. No hype words ("amazing", "must-read", "masterpiece"). No claims about condition in the summary.
-- category must be EXACTLY one of: ${BOOK_CATEGORY_NAMES.map((c) => `"${c}"`).join(', ')}. Use "Arabic Books" for books written in Arabic. Use "Other" only if nothing fits.
+- categories: 1 to 4 values, MOST relevant first (the first is the main shelf). Each must be EXACTLY one of: ${BOOK_CATEGORY_NAMES.map((c) => `"${c}"`).join(', ')}.
+  Give every category a reader would browse to find this book — e.g. a YA romance is ["Young Adult", "Romance", "Fiction"]; a thriller novel is ["Mystery & Thriller", "Fiction"]; a business memoir is ["Business & Money", "History & Biography", "Non-Fiction"]. Always add "Fiction" or "Non-Fiction" when one applies. Add "Arabic Books" for books written in Arabic. Use "Other" only if nothing fits.
 - format: "Paperback", "Hardcover", "Mass Market Paperback", "Board Book" or null — judge from the photos and lookup data.
 - language: English name of the language the book is written in, e.g. "English", "Arabic", "French".
 - series_name / series_number: only if the book is clearly part of a numbered series.
@@ -42,7 +43,7 @@ Reply with ONLY one JSON object, no markdown, no commentary:
   "title": string,
   "subtitle": string | null,
   "author": string | null,
-  "category": string,
+  "categories": string[],
   "format": string | null,
   "language": string | null,
   "series_name": string | null,

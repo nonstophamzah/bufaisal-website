@@ -10,6 +10,7 @@
 import { Metadata } from 'next';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import BooksClient, { type Shelf } from './books-client';
+import { releaseExpiredBookHolds } from '@/lib/books-server';
 import {
   BOOKS_PAGE_SIZE,
   BOOK_CARD_COLUMNS,
@@ -54,7 +55,7 @@ async function getBooks(supabase: SupabaseClient, f: BookFilters, page: number) 
     .eq('status', 'published');
 
   const cat = getBookCategoryBySlug(f.category);
-  if (cat) query = query.eq('published_category', cat.name);
+  if (cat) query = query.contains('published_categories', [cat.name]);
   if (f.price) query = f.price === '25' ? query.gte('published_price_aed', 25) : query.eq('published_price_aed', Number(f.price));
   if (f.cond) query = query.eq('published_condition_grade', f.cond);
   if (f.lang) query = query.ilike('published_language', f.lang);
@@ -89,7 +90,7 @@ async function getBooks(supabase: SupabaseClient, f: BookFilters, page: number) 
   return { books: (data ?? []) as unknown as PublicBook[], total: count ?? 0 };
 }
 
-/** Book count per category (one head-count query each; 12 categories). */
+/** Book count per category (one head-count query each; a book counts in every category it carries). */
 async function getCategoryCounts(supabase: SupabaseClient): Promise<Record<string, number>> {
   const entries = await Promise.all(
     BOOK_CATEGORIES.map(async (c) => {
@@ -97,7 +98,7 @@ async function getCategoryCounts(supabase: SupabaseClient): Promise<Record<strin
         .from('book_items')
         .select('id', { count: 'exact', head: true })
         .eq('status', 'published')
-        .eq('published_category', c.name);
+        .contains('published_categories', [c.name]);
       return [c.slug, count ?? 0] as const;
     })
   );
@@ -110,7 +111,7 @@ async function getShelves(supabase: SupabaseClient): Promise<Shelf[]> {
   const [fresh, cheap, kids] = await Promise.all([
     base().order('published_at', { ascending: false }),
     base().eq('published_price_aed', 10).order('published_at', { ascending: false }),
-    base().eq('published_category', "Children's Books").order('published_at', { ascending: false }),
+    base().contains('published_categories', ["Children's Books"]).order('published_at', { ascending: false }),
   ]);
   const shelves: Shelf[] = [
     { id: 'new', en: 'Just added', ar: 'وصل حديثاً', href: '/books', books: (fresh.data ?? []) as unknown as PublicBook[] },
@@ -156,6 +157,8 @@ export default async function BooksPage({ searchParams }: Props) {
   const f = parseBookFilters(searchParams);
   const cat = getBookCategoryBySlug(f.category);
   const supabase = anon();
+  // Expired 12-hour holds go back on sale before we read the catalog.
+  await releaseExpiredBookHolds();
 
   const landing = !cat && !isFiltered(f) && page === 1;
   const [{ books, total }, counts, shelves] = supabase

@@ -21,8 +21,15 @@ import { createClient } from '@supabase/supabase-js';
 import { unstable_noStore as noStore } from 'next/cache';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyAdmin } from '@/lib/verify-admin';
-import { BOOK_CATEGORY_NAMES, BOOK_GRADES, buildBookSlug, type BookGrade } from '@/lib/books';
-import { kickoffBookGeneration, writeBookAudit } from '@/lib/books-server';
+import {
+  BOOK_GRADES,
+  buildBookSlug,
+  cleanBookCategories,
+  isValidIsbn,
+  normalizeIsbn,
+  type BookGrade,
+} from '@/lib/books';
+import { kickoffBookGeneration, releaseExpiredBookHolds, writeBookAudit } from '@/lib/books-server';
 
 export const dynamic = 'force-dynamic';
 // Background lookup + AI runs inside this function via waitUntil().
@@ -31,7 +38,7 @@ export const revalidate = 0;
 export const fetchCache = 'force-no-store';
 
 const NO_STORE = { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' };
-const STATUSES = ['processing', 'pending', 'published', 'sold', 'archived'] as const;
+const STATUSES = ['processing', 'pending', 'published', 'held', 'sold', 'archived'] as const;
 
 function db() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -53,6 +60,7 @@ export async function GET(request: NextRequest) {
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown';
   if (!rateLimit(`admin-books-${ip}`, 120, 60_000).allowed) return json({ error: 'Too many requests' }, 429);
 
+  await releaseExpiredBookHolds();
   const status = request.nextUrl.searchParams.get('status') ?? 'pending';
   if (!STATUSES.includes(status as (typeof STATUSES)[number])) return json({ error: 'Bad status' }, 400);
   const q = (request.nextUrl.searchParams.get('q') ?? '').replace(/[,()*%\\]/g, ' ').trim().slice(0, 60);
@@ -85,7 +93,8 @@ export async function GET(request: NextRequest) {
 interface Edits {
   title?: string | null;
   author?: string | null;
-  category?: string | null;
+  categories?: string[] | null;
+  isbn?: string | null;
   summary?: string | null;
   price_aed?: number | null;
   condition_grade?: string | null;
@@ -98,9 +107,16 @@ function cleanEdits(e: Edits | undefined): Record<string, unknown> | { error: st
   if ('title' in e) out.admin_title = text(e.title, 300);
   if ('author' in e) out.admin_author = text(e.author, 300);
   if ('summary' in e) out.admin_summary = text(e.summary, 3000);
-  if ('category' in e) {
-    if (e.category && !BOOK_CATEGORY_NAMES.includes(e.category)) return { error: 'Unknown category' };
-    out.admin_category = e.category || null;
+  if ('categories' in e) {
+    const cats = cleanBookCategories(e.categories);
+    if (e.categories && e.categories.length && !cats.length) return { error: 'Unknown category' };
+    out.admin_categories = cats.length ? cats : null;
+    out.admin_category = cats[0] ?? null;
+  }
+  if ('isbn' in e) {
+    const n = normalizeIsbn(e.isbn ?? '');
+    if (n && !isValidIsbn(n)) return { error: 'That is not a valid ISBN — check the digits.' };
+    out.admin_isbn = n || null;
   }
   if ('price_aed' in e) {
     if (e.price_aed !== null && (!Number.isInteger(e.price_aed) || (e.price_aed as number) < 1)) {
@@ -120,10 +136,15 @@ function buildPublish(row: any, adminName: string): Record<string, unknown> | { 
   const title = row.admin_title ?? row.ai_title ?? row.lookup_title;
   if (!title) return { error: 'Title is missing — type one before approving.' };
   const author = row.admin_author ?? row.ai_author ?? (row.lookup_authors?.length ? row.lookup_authors.join(', ') : null);
-  const category = row.admin_category ?? row.ai_category ?? 'Other';
+  const categories: string[] =
+    (row.admin_categories?.length ? row.admin_categories : null) ??
+    (row.ai_categories?.length ? row.ai_categories : null) ??
+    [row.admin_category ?? row.ai_category ?? 'Other'];
+  const category = categories[0];
   const summary = row.admin_summary ?? row.ai_summary ?? null;
   if (!summary) return { error: 'Summary is missing — type one or hit Regenerate.' };
   const price = row.admin_price_aed ?? row.worker_price_aed;
+  const isbnInput: string | null = row.admin_isbn ?? row.worker_isbn ?? null;
   const grade = row.admin_condition_grade ?? row.worker_condition_grade;
 
   // If an admin changed title/author, the AI's SEO title no longer matches.
@@ -141,13 +162,14 @@ function buildPublish(row: any, adminName: string): Record<string, unknown> | { 
     published_subtitle: row.ai_subtitle ?? row.lookup_subtitle ?? null,
     published_author: author,
     published_category: category,
+    published_categories: categories,
     published_format: row.ai_format ?? null,
     published_language: row.ai_language ?? null,
     published_publisher: row.lookup_publisher ?? null,
     published_published_date: row.lookup_published_date ?? null,
     published_page_count: row.lookup_page_count ?? null,
-    published_isbn_13: row.lookup_isbn_13 ?? (row.worker_isbn?.length === 13 ? row.worker_isbn : null),
-    published_isbn_10: row.lookup_isbn_10 ?? (row.worker_isbn?.length === 10 ? row.worker_isbn : null),
+    published_isbn_13: row.lookup_isbn_13 ?? (isbnInput?.length === 13 ? isbnInput : null),
+    published_isbn_10: row.lookup_isbn_10 ?? (isbnInput?.length === 10 ? isbnInput : null),
     published_series_name: row.ai_series_name ?? null,
     published_series_number: row.ai_series_number ?? null,
     published_reading_age: row.ai_reading_age ?? null,
@@ -178,6 +200,7 @@ export async function POST(request: NextRequest) {
   if (!rateLimit(`admin-books-write-${ip}`, 120, 60_000).allowed) return json({ error: 'Too many requests' }, 429);
 
   const body = (await request.json().catch(() => null)) as { action?: string; id?: string; edits?: Edits } | null;
+  if (body?.action === 'approve_all') return approveAll(admin);
   if (!body?.action || typeof body.id !== 'string') return json({ error: 'Bad request' }, 400);
 
   const client = db();
@@ -210,6 +233,16 @@ export async function POST(request: NextRequest) {
       update = { status: 'archived' };
       auditAction = 'admin_rejected';
       break;
+    case 'save_isbn': {
+      // Admin fixes a misread ISBN → save it and re-run lookup + AI.
+      if (row.status !== 'pending') return json({ error: 'Only pending books can be re-looked-up' }, 409);
+      if (!('admin_isbn' in edits) || !edits.admin_isbn) return json({ error: 'Type the ISBN first.' }, 400);
+      const { error: e1 } = await client.from('book_items').update({ admin_isbn: edits.admin_isbn }).eq('id', row.id);
+      if (e1) return json({ error: e1.message }, 500);
+      kickoffBookGeneration(row.id, { force: true });
+      await writeBookAudit({ bookId: row.id, action: 'admin_isbn_fixed', actorType: 'admin', actorId: admin, after: { admin_isbn: edits.admin_isbn } });
+      return json({ success: true, regenerating: true });
+    }
     case 'regenerate':
       if (row.status !== 'pending') return json({ error: 'Only pending books can be regenerated' }, 409);
       kickoffBookGeneration(row.id, { force: true });
@@ -259,4 +292,38 @@ export async function POST(request: NextRequest) {
   });
 
   return json({ success: true, item: after });
+}
+
+/**
+ * Approve every pending book that the AI is happy with: has a title + a
+ * summary and NO warning flags (ISBN unreadable, lookup mismatch, …).
+ * Flagged books stay in Pending for a one-by-one look. Added 2026-12-12.
+ */
+async function approveAll(admin: string) {
+  const client = db();
+  const { data: rows, error } = await client.from('book_items').select('*').eq('status', 'pending').limit(500);
+  if (error) return json({ error: error.message }, 500);
+
+  let approved = 0;
+  let skipped = 0;
+  for (const row of rows ?? []) {
+    const flags: string[] = row.ai_flags ?? [];
+    if (flags.length > 0) {
+      skipped++;
+      continue;
+    }
+    const pub = buildPublish(row, admin);
+    if ('error' in pub) {
+      skipped++;
+      continue;
+    }
+    const { error: upErr } = await client.from('book_items').update(pub).eq('id', row.id).eq('status', 'pending');
+    if (upErr) {
+      skipped++;
+      continue;
+    }
+    approved++;
+    await writeBookAudit({ bookId: row.id, action: 'admin_approved', actorType: 'admin', actorId: admin, metadata: { via: 'approve_all' } });
+  }
+  return json({ success: true, approved, skipped });
 }
