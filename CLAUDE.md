@@ -490,7 +490,7 @@ All four shipped direct to `main`, clean tree, HEAD `6150386`.
 
 ## Last session handoff
 
-**2026-12-10 — Bufaisal Books — LIVE on main (`764c455`), migration 026 run in prod. v2 (cart → WhatsApp, filters, shelves, sold-copy page; Yousuf feedback) LIVE 2026-12-11 (`022eff9`).** Brief: [`.claude/handoffs/2026-12-10-books-start.md`](.claude/handoffs/2026-12-10-books-start.md). Books live in their own `book_items` table (migration 026) — never in `shop_items` (1000-row homepage cap). New routes `/books`, `/books/[slug]`, `/team/books`, `/admin/books`, `/api/team/books`, `/api/books/[id]/generate`, `/api/admin/books`. Admin approves books one at a time (no bulk approve — locked). WhatsApp uses the furniture number with first line `📚 BOOK ORDER` for respond.io routing.
+**2026-12-10 — Bufaisal Books — LIVE on main (`764c455`), migration 026 run in prod. v2 (cart → WhatsApp, filters, shelves, sold-copy page; Yousuf feedback) LIVE 2026-12-11 (`022eff9`). v3 (orders + 12h holds, approve all, ISBN fix, multi-category, cart-bar fix) LIVE 2026-12-12 (`88f13ea`), migration 027 run in prod.** Brief: [`.claude/handoffs/2026-12-10-books-start.md`](.claude/handoffs/2026-12-10-books-start.md). Books live in their own `book_items` table (migration 026) — never in `shop_items` (1000-row homepage cap). New routes `/books`, `/books/[slug]`, `/team/books`, `/admin/books`, `/api/team/books`, `/api/books/[id]/generate`, `/api/admin/books`. Admin approves books one at a time (no bulk approve — locked). WhatsApp uses the furniture number with first line `📚 BOOK ORDER` for respond.io routing.
 
 ---
 
