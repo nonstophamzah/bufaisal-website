@@ -134,7 +134,11 @@ export default function BooksCartPage() {
           { ...details, orderNo: data.order_no, deliveryFee: srvFee, total: srvTotal },
           ref
         );
-        trackBookOrderSent(available.length, subtotal);
+        trackBookOrderSent({
+          orderNo: data.order_no,
+          total: srvTotal ?? subtotal,
+          items: available.map((b) => ({ id: b.id, title: b.title, isbn: b.isbn, price: b.price })),
+        });
         setPlaced({ orderNo: data.order_no, url, items: available, subtotal: Number(data.subtotal ?? subtotal), fee: srvFee, total: srvTotal });
         cart.clear();
         window.scrollTo({ top: 0 });

@@ -57,6 +57,7 @@ export function toCartBook(b: PublicBook): CartBook {
     price: b.published_price_aed ?? 0,
     condition: b.published_condition_grade,
     photo: b.worker_photo_front_url,
+    isbn: b.published_isbn_13 ?? null,
   };
 }
 

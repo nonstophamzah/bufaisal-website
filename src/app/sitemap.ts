@@ -115,9 +115,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${BASE_URL}/contact`, lastModified: new Date(), changeFrequency: 'monthly', priority: 0.6 },
     ...categoryEntries,
     ...itemEntries,
-    ...(bookEntries.length
-      ? [{ url: `${BASE_URL}/books`, lastModified: new Date(), changeFrequency: 'daily' as const, priority: 0.8 }]
-      : []),
+    // /books is always listed (2026-12-13); category + book pages only while
+    // they have live stock — held, sold and removed books are never listed.
+    { url: `${BASE_URL}/books`, lastModified: new Date(), changeFrequency: 'daily', priority: 0.8 },
     ...bookCategoryEntries,
     ...bookEntries,
   ];

@@ -22,8 +22,38 @@ export function trackAddToCartBook(book: PublicBook): void {
   });
 }
 
-export function trackBookOrderSent(itemCount: number, value: number): void {
+/**
+ * Fired once, when the order is reserved and has its FB- number (2026-12-13).
+ * GA4 `generate_lead`, NOT `purchase`: the sale isn't final until staff
+ * confirm on WhatsApp and orders can be cancelled or expire, so `purchase`
+ * would report revenue that never arrives. transaction_id = the FB- order
+ * number, so GA4 can be joined to the admin order export. Switch the event
+ * name here if Hamzah decides to count reservations as purchases.
+ */
+export function trackBookOrderSent(order: {
+  orderNo: string;
+  total: number;
+  items: Array<{ id: string; title: string; isbn?: string | null; price: number }>;
+}): void {
   if (typeof window === 'undefined') return;
-  window.fbq?.('track', 'InitiateCheckout', { num_items: itemCount, value, currency: 'AED', content_category: 'Books' });
-  window.gtag?.('event', 'begin_checkout', { currency: 'AED', value, item_category: 'Books' });
+  window.fbq?.('track', 'InitiateCheckout', {
+    num_items: order.items.length,
+    value: order.total,
+    currency: 'AED',
+    content_category: 'Books',
+    content_ids: order.items.map((i) => i.id),
+  });
+  window.gtag?.('event', 'generate_lead', {
+    currency: 'AED',
+    value: order.total,
+    transaction_id: order.orderNo,
+    lead_source: 'books_whatsapp_order',
+    items: order.items.map((i) => ({
+      item_id: i.isbn || i.id,
+      item_name: i.title,
+      item_category: 'Books',
+      price: i.price,
+      quantity: 1,
+    })),
+  });
 }

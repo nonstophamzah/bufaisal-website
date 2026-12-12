@@ -55,16 +55,63 @@ const getBook = cache(async (slug: string): Promise<PublicBook | null> => {
  * only returns published rows, so this read uses the service-role client
  * and selects only the public columns.
  */
-const getGoneBook = cache(async (slug: string): Promise<PublicBook | null> => {
+type GoneBook = PublicBook & { status: 'held' | 'sold' | 'archived' };
+const getGoneBook = cache(async (slug: string): Promise<GoneBook | null> => {
   if (!/^[a-z0-9-]{1,90}$/.test(slug)) return null;
   const { data } = await booksDb()
     .from('book_items')
-    .select(BOOK_PUBLIC_COLUMNS)
+    .select(`${BOOK_PUBLIC_COLUMNS}, status`)
     .eq('published_slug', slug)
     .in('status', ['held', 'sold', 'archived'])
     .maybeSingle();
-  return (data as unknown as PublicBook) ?? null;
+  return (data as unknown as GoneBook) ?? null;
 });
+
+/**
+ * Book + Product JSON-LD (Merchant Center pulls books from this). Book for
+ * the bibliographic facts, Product/Offer for price + availability. GTIN-13
+ * of a book is its ISBN-13. Brand = publisher, else author (Google wants a
+ * brand or GTIN; we send both when we have them).
+ */
+function buildBookSchema(book: PublicBook, inStock: boolean): Record<string, unknown> {
+  const url = `${BASE_URL}/books/${book.published_slug}`;
+  const images = [book.worker_photo_front_url, book.worker_photo_back_url, book.worker_photo_3_url]
+    .map((u) => bookPhotoUrl(u, 1200))
+    .filter((u): u is string => !!u);
+  const brand = book.published_publisher ?? book.published_author;
+  return {
+    '@context': 'https://schema.org',
+    '@type': ['Book', 'Product'],
+    '@id': url,
+    name: book.published_title,
+    url,
+    image: images,
+    description: book.published_summary ?? undefined,
+    sku: book.id,
+    ...(brand && { brand: { '@type': 'Brand', name: brand } }),
+    ...(book.published_author && { author: { '@type': 'Person', name: book.published_author } }),
+    ...(book.published_isbn_13 && { isbn: book.published_isbn_13, gtin13: book.published_isbn_13 }),
+    ...(book.published_page_count && { numberOfPages: book.published_page_count }),
+    ...(book.published_language && { inLanguage: book.published_language }),
+    ...(book.published_publisher && { publisher: { '@type': 'Organization', name: book.published_publisher } }),
+    ...(book.published_published_date && { datePublished: book.published_published_date }),
+    ...(book.published_format && {
+      bookFormat: /hard/i.test(book.published_format) ? 'https://schema.org/Hardcover' : 'https://schema.org/Paperback',
+    }),
+    ...(book.published_category && { category: book.published_category }),
+    ...(book.published_categories?.length && { genre: book.published_categories }),
+    offers: {
+      '@type': 'Offer',
+      url,
+      price: book.published_price_aed,
+      priceCurrency: 'AED',
+      // Held (reserved in a 12h order) and sold copies are out of stock.
+      availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      itemCondition: book.published_condition_grade === 'New' ? 'https://schema.org/NewCondition' : 'https://schema.org/UsedCondition',
+      seller: { '@type': 'Organization', name: 'Bufaisal', legalName: 'Bu Faisal General Trading LLC' },
+    },
+  };
+}
 
 async function getRelated(book: PublicBook): Promise<{ byAuthor: PublicBook[]; inCategory: PublicBook[] }> {
   const supabase = anon();
@@ -112,6 +159,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const book = await getBook(params.slug);
   if (!book) {
     const gone = await getGoneBook(params.slug);
+    if (gone?.status === 'held') {
+      // Reserved for up to 12h — usually comes back. Keep it indexed (with
+      // OutOfStock in the schema) rather than flapping noindex on and off.
+      return {
+        title: { absolute: gone.published_seo_title ?? `${gone.published_title} | Bufaisal Books` },
+        description: gone.published_meta_description ?? undefined,
+        alternates: { canonical: `${BASE_URL}/books/${gone.published_slug}` },
+      };
+    }
     return {
       title: gone ? `${gone.published_title} — no longer available | Bufaisal Books` : 'Book not found | Bufaisal Books',
       robots: { index: false, follow: true },
@@ -146,50 +202,18 @@ export default async function BookPage({ params }: Props) {
     const gone = await getGoneBook(params.slug);
     if (!gone) notFound();
     const related = await getRelated(gone);
-    return <BookDetailClient book={gone} byAuthor={related.byAuthor} inCategory={related.inCategory} unavailable />;
+    return (
+      <>
+        {/* OutOfStock so Google / Merchant Center drop the offer, not just the page. */}
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: escapeJsonLd(buildBookSchema(gone, false)) }} />
+        <BookDetailClient book={gone} byAuthor={related.byAuthor} inCategory={related.inCategory} unavailable />
+      </>
+    );
   }
   const related = await getRelated(book);
 
-  const url = `${BASE_URL}/books/${book.published_slug}`;
-  const images = [book.worker_photo_front_url, book.worker_photo_back_url, book.worker_photo_3_url]
-    .map((u) => bookPhotoUrl(u, 1200))
-    .filter((u): u is string => !!u);
+  const schema = buildBookSchema(book, true);
   const cat = getBookCategoryByName(book.published_category);
-
-  // Book + Product: Book for the bibliographic facts, Product/Offer so
-  // Google can show price + availability. GTIN-13 for a book is its ISBN-13.
-  const schema: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': ['Book', 'Product'],
-    '@id': url,
-    name: book.published_title,
-    url,
-    image: images,
-    description: book.published_summary ?? undefined,
-    sku: book.id,
-    ...(book.published_author && { author: { '@type': 'Person', name: book.published_author } }),
-    ...(book.published_isbn_13 && { isbn: book.published_isbn_13, gtin13: book.published_isbn_13 }),
-    ...(book.published_page_count && { numberOfPages: book.published_page_count }),
-    ...(book.published_language && { inLanguage: book.published_language }),
-    ...(book.published_publisher && { publisher: { '@type': 'Organization', name: book.published_publisher } }),
-    ...(book.published_published_date && { datePublished: book.published_published_date }),
-    ...(book.published_format && {
-      bookFormat: /hard/i.test(book.published_format)
-        ? 'https://schema.org/Hardcover'
-        : 'https://schema.org/Paperback',
-    }),
-    ...(book.published_category && { category: book.published_category }),
-    ...(book.published_categories?.length && { genre: book.published_categories }),
-    offers: {
-      '@type': 'Offer',
-      url,
-      price: book.published_price_aed,
-      priceCurrency: 'AED',
-      availability: 'https://schema.org/InStock',
-      itemCondition: book.published_condition_grade === 'New' ? 'https://schema.org/NewCondition' : 'https://schema.org/UsedCondition',
-      seller: { '@type': 'Organization', name: 'Bufaisal', legalName: 'Bu Faisal General Trading LLC' },
-    },
-  };
 
   const breadcrumb = {
     '@context': 'https://schema.org',

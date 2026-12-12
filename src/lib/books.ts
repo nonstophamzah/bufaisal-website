@@ -402,6 +402,8 @@ export interface CartBook {
   price: number;
   condition: string | null;
   photo: string | null;
+  /** ISBN-13 (for analytics items). Optional: older carts don't have it. */
+  isbn?: string | null;
   /** Shelf/box code — filled in by the order API after reserving, never from public pages. */
   location?: string | null;
 }
