@@ -26,8 +26,8 @@ export const viewport: Viewport = {
   themeColor: '#000000',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  // Pinch-zoom left ON (accessibility + book/product photo inspection).
+  // maximumScale: 1 / userScalable: false removed 2026-12-11.
   viewportFit: 'cover',
 };
 

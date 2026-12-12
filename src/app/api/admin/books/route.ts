@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
     .limit(200);
   if (q) {
     query = query.or(
-      `published_title.ilike.%${q}%,ai_title.ilike.%${q}%,published_author.ilike.%${q}%,worker_isbn.ilike.%${q}%,published_isbn_13.ilike.%${q}%`
+      `published_title.ilike.%${q}%,published_slug.ilike.%${q}%,ai_title.ilike.%${q}%,published_author.ilike.%${q}%,worker_isbn.ilike.%${q}%,published_isbn_13.ilike.%${q}%`
     );
   }
   const { data, error } = await query;

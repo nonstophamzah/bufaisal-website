@@ -16,6 +16,12 @@ export const BOOK_GRADES: BookGrade[] = ['Excellent', 'Good', 'Fair'];
 /** Quick-tap price tiers on the upload screen. Any other price can be typed. */
 export const BOOK_PRICE_TIERS = [10, 15, 20, 25] as const;
 
+/**
+ * Instagram link for the books empty state. Points at the main Bufaisal
+ * account until the separate books account exists — swap the URL here.
+ */
+export const BOOKS_INSTAGRAM_URL = 'https://www.instagram.com/bufaisal.ae';
+
 /** Same WhatsApp number as furniture (decided 2026-12-10). */
 export const BOOKS_WHATSAPP_NUMBER = '971585932499';
 
@@ -89,6 +95,7 @@ export const BOOK_PUBLIC_COLUMNS = [
   'worker_photo_back_url',
   'worker_photo_3_url',
   'worker_shop_id',
+  'worker_note',
   'updated_at',
 ].join(', ');
 
@@ -132,6 +139,7 @@ export interface PublicBook {
   worker_photo_back_url?: string | null;
   worker_photo_3_url?: string | null;
   worker_shop_id?: string | null;
+  worker_note?: string | null;
   updated_at?: string | null;
 }
 
@@ -275,3 +283,120 @@ export function escapeJsonLd(payload: unknown): string {
 }
 
 export const BOOKS_PAGE_SIZE = 48;
+
+// ---------------------------------------------------------------------
+// Listing filters + sort (URL params on /books — shareable links)
+// ---------------------------------------------------------------------
+
+export type BookSort = 'new' | 'price_asc' | 'price_desc' | 'title';
+export const BOOK_SORTS: { id: BookSort; en: string; ar: string }[] = [
+  { id: 'new', en: 'Newest', ar: 'الأحدث' },
+  { id: 'price_asc', en: 'Price: low to high', ar: 'السعر: من الأقل' },
+  { id: 'price_desc', en: 'Price: high to low', ar: 'السعر: من الأعلى' },
+  { id: 'title', en: 'Title A–Z', ar: 'العنوان أ–ي' },
+];
+
+/** Price buckets. '25' means 25 and above. */
+export const BOOK_PRICE_FILTERS = ['10', '15', '20', '25'] as const;
+export const BOOK_LANGUAGE_FILTERS = [
+  { id: 'English', en: 'English', ar: 'إنجليزي' },
+  { id: 'Arabic', en: 'Arabic', ar: 'عربي' },
+] as const;
+
+export interface BookFilters {
+  category: string | null;
+  q: string;
+  price: string | null;
+  cond: string | null;
+  lang: string | null;
+  sort: BookSort;
+}
+
+export function parseBookFilters(sp: Record<string, string | undefined>): BookFilters {
+  const price = BOOK_PRICE_FILTERS.includes(sp.price as (typeof BOOK_PRICE_FILTERS)[number]) ? sp.price! : null;
+  const cond = BOOK_GRADES.includes(sp.cond as BookGrade) ? sp.cond! : null;
+  const lang = BOOK_LANGUAGE_FILTERS.some((l) => l.id === sp.lang) ? sp.lang! : null;
+  const sort = BOOK_SORTS.some((s) => s.id === sp.sort) ? (sp.sort as BookSort) : 'new';
+  const category = getBookCategoryBySlug(sp.category)?.slug ?? null;
+  return { category, q: (sp.q ?? '').slice(0, 80), price, cond, lang, sort };
+}
+
+export function booksHref(f: Partial<BookFilters> & { page?: number }): string {
+  const sp = new URLSearchParams();
+  if (f.category) sp.set('category', f.category);
+  if (f.q) sp.set('q', f.q);
+  if (f.price) sp.set('price', f.price);
+  if (f.cond) sp.set('cond', f.cond);
+  if (f.lang) sp.set('lang', f.lang);
+  if (f.sort && f.sort !== 'new') sp.set('sort', f.sort);
+  if (f.page && f.page > 1) sp.set('page', String(f.page));
+  const s = sp.toString();
+  return s ? `/books?${s}` : '/books';
+}
+
+// ---------------------------------------------------------------------
+// Cart → one WhatsApp order message
+// ---------------------------------------------------------------------
+
+export interface CartBook {
+  id: string;
+  slug: string;
+  title: string;
+  author: string | null;
+  price: number;
+  condition: string | null;
+  photo: string | null;
+}
+
+export interface CartOrderDetails {
+  name: string;
+  method: 'delivery' | 'pickup';
+  emirate?: string;
+  area?: string;
+  note?: string;
+}
+
+export const UAE_EMIRATES = [
+  'Ajman', 'Sharjah', 'Dubai', 'Abu Dhabi', 'Umm Al Quwain', 'Ras Al Khaimah', 'Fujairah',
+] as const;
+
+/**
+ * One WhatsApp message for the whole cart. First line is the routing
+ * marker. No delivery fee is quoted (decided 2026-12-11) — staff confirm
+ * it in the chat.
+ */
+export function buildCartWhatsAppUrl(items: CartBook[], d: CartOrderDetails, ref?: RefCode | string): string {
+  const subtotal = items.reduce((s, b) => s + b.price, 0);
+  const short = ref ? REF_SHORT[ref as RefCode] : undefined;
+  const lines: string[] = [BOOK_ORDER_MARKER, `Hi! I'd like to order ${items.length} book${items.length === 1 ? '' : 's'}:`, ''];
+  items.forEach((b, i) => {
+    // #code = slug suffix, so staff can tell two copies of the same title
+    // apart (searchable in /admin/books).
+    lines.push(`${i + 1}. ${b.title}${b.author ? ` — ${b.author}` : ''} (${b.condition ?? 'Used'}) — ${b.price} AED #${b.slug.slice(-6)}`);
+  });
+  lines.push('', `💰 Books subtotal: ${subtotal} AED`, '');
+  lines.push(`👤 Name: ${d.name}`);
+  if (d.method === 'pickup') {
+    lines.push('🏪 Pickup at the Ajman shop');
+  } else {
+    lines.push(`🚚 Delivery: ${[d.area, d.emirate].filter(Boolean).join(', ')}`);
+  }
+  if (d.note) lines.push(`📝 ${d.note}`);
+  // Source code rides on a link (never a visible "Ref:" line — CLAUDE.md
+  // attribution convention), so respond.io's "?s=" matcher still works.
+  lines.push('', `https://bufaisal.ae/books${short ? `?s=${short}` : ''}`);
+  return `https://api.whatsapp.com/send?phone=${BOOKS_WHATSAPP_NUMBER}&text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+/** Meta keywords for book pages (replaces the furniture keywords from layout.tsx). */
+export const BOOK_KEYWORDS = [
+  'used books UAE',
+  'second hand books Dubai',
+  'used books Sharjah',
+  'used books Ajman',
+  'cheap books UAE',
+  'buy used books online UAE',
+  'كتب مستعملة',
+  'كتب مستعملة الإمارات',
+  'Bufaisal books',
+];

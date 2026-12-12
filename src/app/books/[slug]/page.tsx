@@ -9,8 +9,10 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import BookDetailClient from './book-detail-client';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 import {
   BOOK_CARD_COLUMNS,
+  BOOK_KEYWORDS,
   BOOK_PUBLIC_COLUMNS,
   bookPhotoUrl,
   escapeJsonLd,
@@ -41,6 +43,23 @@ const getBook = cache(async (slug: string): Promise<PublicBook | null> => {
     .select(BOOK_PUBLIC_COLUMNS)
     .eq('published_slug', slug)
     .eq('status', 'published')
+    .maybeSingle();
+  return (data as unknown as PublicBook) ?? null;
+});
+
+/**
+ * A sold / removed copy keeps its URL (shared links, Instagram posts, Google)
+ * and shows "No longer available" + similar books instead of a 404. anon RLS
+ * only returns published rows, so this read uses the service-role client
+ * and selects only the public columns.
+ */
+const getGoneBook = cache(async (slug: string): Promise<PublicBook | null> => {
+  if (!/^[a-z0-9-]{1,90}$/.test(slug)) return null;
+  const { data } = await supabaseAdmin
+    .from('book_items')
+    .select(BOOK_PUBLIC_COLUMNS)
+    .eq('published_slug', slug)
+    .in('status', ['sold', 'archived'])
     .maybeSingle();
   return (data as unknown as PublicBook) ?? null;
 });
@@ -78,7 +97,13 @@ async function getRelated(book: PublicBook): Promise<{ byAuthor: PublicBook[]; i
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const book = await getBook(params.slug);
-  if (!book) return { title: 'Book not found | Bufaisal Books', robots: { index: false } };
+  if (!book) {
+    const gone = await getGoneBook(params.slug);
+    return {
+      title: gone ? `${gone.published_title} — no longer available | Bufaisal Books` : 'Book not found | Bufaisal Books',
+      robots: { index: false, follow: true },
+    };
+  }
 
   const url = `${BASE_URL}/books/${book.published_slug}`;
   const title = book.published_seo_title ?? `${book.published_title} | Bufaisal Books`;
@@ -88,6 +113,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: { absolute: title },
     description,
+    keywords: [book.published_title, book.published_author, ...BOOK_KEYWORDS].filter((k): k is string => !!k),
     alternates: { canonical: url },
     openGraph: {
       title,
@@ -102,7 +128,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function BookPage({ params }: Props) {
   const book = await getBook(params.slug);
-  if (!book) notFound();
+  if (!book) {
+    const gone = await getGoneBook(params.slug);
+    if (!gone) notFound();
+    const related = await getRelated(gone);
+    return <BookDetailClient book={gone} byAuthor={related.byAuthor} inCategory={related.inCategory} unavailable />;
+  }
   const related = await getRelated(book);
 
   const url = `${BASE_URL}/books/${book.published_slug}`;

@@ -8,7 +8,12 @@ import TrustStrip from './TrustStrip';
 
 const MAPS_URL = 'https://maps.google.com/?q=Bu+Faisal+General+Trading+Ajman';
 
-export default function Footer() {
+/**
+ * variant='books' swaps the furniture delivery copy for book-shop copy
+ * (all UAE, delivery after order confirmation). Default is unchanged.
+ */
+export default function Footer({ variant = 'default' }: { variant?: 'default' | 'books' }) {
+  const books = variant === 'books';
   const { t } = useLang();
 
   return (
@@ -21,10 +26,15 @@ export default function Footer() {
           <div>
             <h3 className="font-heading text-3xl text-yellow mb-3">BU FAISAL</h3>
             <p className="text-gray-400 text-sm leading-relaxed mb-3">
-              {t(
-                "UAE's largest second-hand market. Serving UAE families since 2009 — Delivery across Dubai, Ajman & Sharjah.",
-                'أكبر سوق للمستعمل في الإمارات. نخدم العائلات منذ 2009 — توصيل في دبي وعجمان والشارقة.'
-              )}
+              {books
+                ? t(
+                    "Used books from the UAE's largest second-hand market. Serving UAE families since 2009 — delivery across all UAE.",
+                    'كتب مستعملة من أكبر سوق للمستعمل في الإمارات. نخدم العائلات منذ 2009 — توصيل لكل الإمارات.'
+                  )
+                : t(
+                    "UAE's largest second-hand market. Serving UAE families since 2009 — Delivery across Dubai, Ajman & Sharjah.",
+                    'أكبر سوق للمستعمل في الإمارات. نخدم العائلات منذ 2009 — توصيل في دبي وعجمان والشارقة.'
+                  )}
             </p>
             {/* Social icons */}
             <div className="flex items-center gap-3">
@@ -125,7 +135,11 @@ export default function Footer() {
               </div>
               <div className="flex items-start gap-2">
                 <Truck size={16} className="mt-0.5 text-yellow flex-shrink-0" />
-                <span>{t('Delivery in 24-48 hours after payment', 'توصيل خلال 24-48 ساعة بعد الدفع')}</span>
+                <span>
+                  {books
+                    ? t('Delivery across all UAE after order confirmation', 'توصيل لكل الإمارات بعد تأكيد الطلب')
+                    : t('Delivery in 24-48 hours after payment', 'توصيل خلال 24-48 ساعة بعد الدفع')}
+                </span>
               </div>
             </div>
           </div>

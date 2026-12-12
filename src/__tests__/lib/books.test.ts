@@ -71,3 +71,38 @@ describe('search sanitizing', () => {
     expect(sanitizeBookSearch('harry, potter) (x*')).toBe('harry potter x');
   });
 });
+
+import { buildCartWhatsAppUrl, booksHref, parseBookFilters } from '@/lib/books';
+
+describe('cart WhatsApp message', () => {
+  const items = [
+    { id: 'a', slug: 'atomic-habits-james-clear-a1b2c3', title: 'Atomic Habits', author: 'James Clear', price: 25, condition: 'Good', photo: null },
+    { id: 'b', slug: 'the-alchemist-paulo-coelho-ffee00', title: 'The Alchemist', author: null, price: 10, condition: 'Fair', photo: null },
+  ];
+
+  it('lists every book, subtotal, delivery area — and no delivery fee', () => {
+    const url = buildCartWhatsAppUrl(items, { name: 'Sara', method: 'delivery', emirate: 'Dubai', area: 'Al Nahda' }, 'IG-AD');
+    const text = new URL(url).searchParams.get('text') ?? '';
+    expect(text.split('\n')[0]).toBe('📚 BOOK ORDER');
+    expect(text).toContain('1. Atomic Habits — James Clear (Good) — 25 AED #a1b2c3');
+    expect(text).toContain('2. The Alchemist (Fair) — 10 AED #ffee00');
+    expect(text).toContain('Books subtotal: 35 AED');
+    expect(text).toContain('Delivery: Al Nahda, Dubai');
+    expect(text).not.toMatch(/delivery fee|\bfee\b/i);
+    expect(text).not.toContain('Ref:');
+  });
+
+  it('pickup orders say pickup', () => {
+    const text = new URL(buildCartWhatsAppUrl(items, { name: 'Ali', method: 'pickup' })).searchParams.get('text') ?? '';
+    expect(text).toContain('Pickup at the Ajman shop');
+  });
+});
+
+describe('filters in the URL', () => {
+  it('round-trips and drops junk values', () => {
+    const f = parseBookFilters({ category: 'fiction', price: '25', cond: 'Good', lang: 'Arabic', sort: 'price_asc', q: 'harry' });
+    expect(booksHref(f)).toBe('/books?category=fiction&q=harry&price=25&cond=Good&lang=Arabic&sort=price_asc');
+    const junk = parseBookFilters({ category: 'nope', price: '99', cond: 'Mint', sort: 'random' });
+    expect(booksHref(junk)).toBe('/books');
+  });
+});
