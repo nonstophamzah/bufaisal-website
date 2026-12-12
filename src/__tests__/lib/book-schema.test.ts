@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, expect, it } from 'vitest';
 import { buildBookSchema } from '@/lib/book-schema';
 import { DEFAULT_DELIVERY_SETTINGS } from '@/lib/book-pricing';
