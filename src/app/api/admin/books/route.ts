@@ -41,6 +41,10 @@ export const revalidate = 0;
 export const fetchCache = 'force-no-store';
 
 const NO_STORE = { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' };
+const ADMIN_PAGE_SIZE = 50;
+const ADMIN_LIST_COLUMNS =
+  'id,created_at,updated_at,status,worker_id,worker_shop_id,worker_isbn,worker_condition_grade,worker_price_aed,worker_note,worker_photo_front_url,worker_photo_back_url,worker_photo_3_url,lookup_source,lookup_isbn_10,lookup_isbn_13,lookup_title,lookup_subtitle,lookup_authors,lookup_publisher,lookup_published_date,lookup_page_count,lookup_language,lookup_categories,lookup_cover_url,ai_title,ai_subtitle,ai_author,ai_category,ai_format,ai_language,ai_series_name,ai_series_number,ai_reading_age,ai_summary,ai_seo_title,ai_meta_description,ai_slug,ai_confidence,ai_flags,ai_model,ai_completed_at,admin_title,admin_author,admin_category,admin_summary,admin_price_aed,admin_condition_grade,admin_approved_by,admin_approved_at,published_title,published_subtitle,published_author,published_category,published_format,published_language,published_isbn_13,published_isbn_10,published_summary,published_slug,published_cover_url,published_price_aed,published_condition_grade,published_at,sold_at,sold_by,sold_channel,admin_isbn,ai_categories,admin_categories,published_categories,held_until,held_order_id,shelf_location,worker_list_price_aed,worker_format,keep_in_store_override,lookup_format,lookup_list_price_aed,lookup_ratings_count,lookup_want_to_read,suggested_price_aed,suggested_reason,keep_in_store,popular,popular_reason,admin_popular,published_popular,admin_removed_reason';
+
 const STATUSES = ['processing', 'pending', 'published', 'held', 'sold', 'archived'] as const;
 
 function db() {
@@ -68,12 +72,16 @@ export async function GET(request: NextRequest) {
   if (!STATUSES.includes(status as (typeof STATUSES)[number])) return json({ error: 'Bad status' }, 400);
   const q = (request.nextUrl.searchParams.get('q') ?? '').replace(/[,()*%\\]/g, ' ').trim().slice(0, 60);
 
+  // Paged (scale spec): 50 per page, and no heavy JSON blobs (lookup_raw,
+  // stored schema) — the list never loads every book at once.
+  const page = Math.max(0, Math.min(1000, Number(request.nextUrl.searchParams.get('page')) || 0));
   let query = db()
     .from('book_items')
-    .select('*')
+    .select(ADMIN_LIST_COLUMNS)
     .eq('status', status)
     .order(status === 'published' ? 'published_at' : 'created_at', { ascending: status === 'pending' })
-    .limit(200);
+    .order('id', { ascending: true })
+    .range(page * ADMIN_PAGE_SIZE, page * ADMIN_PAGE_SIZE + ADMIN_PAGE_SIZE); // one extra row = hasMore
   if (q) {
     query = query.or(
       `published_title.ilike.%${q}%,published_slug.ilike.%${q}%,ai_title.ilike.%${q}%,published_author.ilike.%${q}%,worker_isbn.ilike.%${q}%,published_isbn_13.ilike.%${q}%,shelf_location.ilike.%${q}%`
@@ -81,6 +89,7 @@ export async function GET(request: NextRequest) {
   }
   const { data, error } = await query;
   if (error) return json({ error: error.message }, 500);
+  const rows = data ?? [];
 
   const counts: Record<string, number> = {};
   await Promise.all(
@@ -90,7 +99,7 @@ export async function GET(request: NextRequest) {
     })
   );
 
-  return json({ items: data ?? [], counts });
+  return json({ items: rows.slice(0, ADMIN_PAGE_SIZE), hasMore: rows.length > ADMIN_PAGE_SIZE, page, counts });
 }
 
 interface Edits {
@@ -209,8 +218,8 @@ export async function POST(request: NextRequest) {
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown';
   if (!rateLimit(`admin-books-write-${ip}`, 120, 60_000).allowed) return json({ error: 'Too many requests' }, 429);
 
-  const body = (await request.json().catch(() => null)) as { action?: string; id?: string; edits?: Edits } | null;
-  if (body?.action === 'approve_all') return approveAll(admin);
+  const body = (await request.json().catch(() => null)) as { action?: string; id?: string; edits?: Edits; after?: string | null } | null;
+  if (body?.action === 'approve_all') return approveAll(admin, typeof body.after === 'string' ? body.after : null);
   if (!body?.action || typeof body.id !== 'string') return json({ error: 'Bad request' }, 400);
 
   const client = db();
@@ -322,9 +331,16 @@ export async function POST(request: NextRequest) {
  * summary and NO warning flags (ISBN unreadable, lookup mismatch, …).
  * Flagged books stay in Pending for a one-by-one look. Added 2026-12-12.
  */
-async function approveAll(admin: string) {
+// Batches of 40 (scale spec): the client calls again with `after` = the
+// last id it saw until `next` comes back null, so no single request can run
+// into the serverless time limit however many books are pending.
+const APPROVE_BATCH = 40;
+
+async function approveAll(admin: string, after: string | null) {
   const client = db();
-  const { data: rows, error } = await client.from('book_items').select('*').eq('status', 'pending').limit(500);
+  let sel = client.from('book_items').select('*').eq('status', 'pending').order('id', { ascending: true }).limit(APPROVE_BATCH);
+  if (after && /^[0-9a-f-]{36}$/i.test(after)) sel = sel.gt('id', after);
+  const { data: rows, error } = await sel;
   if (error) return json({ error: error.message }, 500);
 
   const settings = await getBookSettings();
@@ -355,5 +371,6 @@ async function approveAll(admin: string) {
     approved++;
     await writeBookAudit({ bookId: row.id, action: 'admin_approved', actorType: 'admin', actorId: admin, metadata: { via: 'approve_all' } });
   }
-  return json({ success: true, approved, skipped });
+  const last = rows?.[rows.length - 1]?.id ?? null;
+  return json({ success: true, approved, skipped, next: (rows?.length ?? 0) === APPROVE_BATCH ? last : null });
 }

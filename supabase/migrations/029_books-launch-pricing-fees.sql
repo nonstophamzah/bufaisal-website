@@ -64,3 +64,55 @@ INSERT INTO book_settings (key, value) VALUES
   ('pricing',  '{"max_without_approval": 40}'),
   ('popular',  '{"enabled": false, "min_google_ratings": 1000, "min_want_to_read": 500}')
 ON CONFLICT (key) DO NOTHING;
+
+-- ── 5. Scale (100–150 uploads/day → thousands of books), added 2026-12-13 ──
+
+-- 5a. ISBN lookup cache: one Google/Open Library lookup per ISBN, ever.
+CREATE TABLE IF NOT EXISTS book_isbn_cache (
+  isbn       text PRIMARY KEY,
+  found      boolean NOT NULL,
+  complete   boolean NOT NULL DEFAULT false, -- false = a source timed out; retried after a day
+  data       jsonb,
+  fetched_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE book_isbn_cache ENABLE ROW LEVEL SECURITY;  -- service role only
+REVOKE ALL ON book_isbn_cache FROM anon, authenticated;
+
+-- 5b. Indexes for the shop feed, sorts, search and admin.
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions;
+CREATE INDEX IF NOT EXISTS book_items_feed_published_at_idx
+  ON book_items (published_at DESC, id DESC) WHERE status = 'published';
+CREATE INDEX IF NOT EXISTS book_items_feed_price_idx
+  ON book_items (published_price_aed, id DESC) WHERE status = 'published';
+CREATE INDEX IF NOT EXISTS book_items_published_isbn_idx
+  ON book_items (published_isbn_13) WHERE published_isbn_13 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS book_items_title_trgm_idx
+  ON book_items USING gin (published_title extensions.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS book_items_author_trgm_idx
+  ON book_items USING gin (published_author extensions.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS book_items_ai_title_trgm_idx
+  ON book_items USING gin (ai_title extensions.gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS book_items_status_published_at_idx
+  ON book_items (status, published_at DESC);
+
+-- 5c. Category counts in ONE query (was 18). `total` counts each book once,
+-- so a book in 3 categories is no longer counted 3 times in "All".
+-- SECURITY INVOKER: RLS still limits anon to published books.
+CREATE OR REPLACE FUNCTION book_category_counts()
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public
+AS $$
+  SELECT jsonb_build_object(
+    'total', (SELECT count(*) FROM book_items WHERE status = 'published'),
+    'categories', COALESCE((
+      SELECT jsonb_object_agg(cat, n) FROM (
+        SELECT c AS cat, count(*) AS n
+        FROM book_items, unnest(published_categories) AS c
+        WHERE status = 'published'
+        GROUP BY c
+      ) t
+    ), '{}'::jsonb)
+  );
+$$;
+GRANT EXECUTE ON FUNCTION book_category_counts() TO anon, authenticated, service_role;

@@ -93,8 +93,20 @@ async function getBooks(supabase: SupabaseClient, f: BookFilters, page: number) 
   return { books: (data ?? []) as unknown as PublicBook[], total: count ?? 0 };
 }
 
-/** Book count per category (one head-count query each; a book counts in every category it carries). */
+/**
+ * Book count per category + distinct total, in ONE query (migration 029
+ * `book_category_counts()`). A book counts in every category it carries;
+ * `__all` counts it once. Falls back to per-category head counts if the
+ * function is missing.
+ */
 async function getCategoryCounts(supabase: SupabaseClient): Promise<Record<string, number>> {
+  const { data, error } = await supabase.rpc('book_category_counts');
+  if (!error && data) {
+    const d = data as { total: number; categories: Record<string, number> };
+    const out: Record<string, number> = { __all: d.total ?? 0 };
+    for (const c of BOOK_CATEGORIES) out[c.slug] = d.categories?.[c.name] ?? 0;
+    return out;
+  }
   const entries = await Promise.all(
     BOOK_CATEGORIES.map(async (c) => {
       const { count } = await supabase
@@ -105,7 +117,8 @@ async function getCategoryCounts(supabase: SupabaseClient): Promise<Record<strin
       return [c.slug, count ?? 0] as const;
     })
   );
-  return Object.fromEntries(entries);
+  const { count: all } = await supabase.from('book_items').select('id', { count: 'exact', head: true }).eq('status', 'published');
+  return { ...Object.fromEntries(entries), __all: all ?? 0 };
 }
 
 async function getShelves(supabase: SupabaseClient): Promise<Shelf[]> {

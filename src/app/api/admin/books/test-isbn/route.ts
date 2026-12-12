@@ -7,8 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { unstable_noStore as noStore } from 'next/cache';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyAdmin } from '@/lib/verify-admin';
-import { getBookSettings } from '@/lib/books-server';
-import { lookupIsbn } from '@/lib/book-lookup';
+import { getBookSettings, lookupIsbnCached } from '@/lib/books-server';
 import { normalizeFormat, suggestBookPrice, type BookFacts } from '@/lib/book-pricing';
 import { isValidIsbn, normalizeIsbn } from '@/lib/books';
 
@@ -36,7 +35,7 @@ export async function POST(request: NextRequest) {
 
   const results = await Promise.all(
     isbns.map(async (isbn) => {
-      const found = await lookupIsbn(isbn);
+      const found = await lookupIsbnCached(isbn);
       if (!found) return { isbn, found: false };
       const facts: BookFacts = {
         condition,

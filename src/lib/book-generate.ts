@@ -3,16 +3,15 @@
 // same on production and on Vercel preview links. Server-only.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { booksDb } from '@/lib/books-server';
+import { booksDb, getBookSettings, lookupIsbnCached, writeBookAudit } from '@/lib/books-server';
 import { CLAUDE_MODEL, CLAUDE_SONNET_MODEL } from '@/lib/ai';
-import { lookupIsbn, type BookLookupResult } from '@/lib/book-lookup';
+import type { BookLookupResult } from '@/lib/book-lookup';
 import {
   BOOK_ISBN_EXTRACT_PROMPT,
   BOOK_PROMPT_VERSION,
   buildBookListingPrompt,
 } from '@/lib/book-prompt';
 import { bookPhotoUrl, cleanBookCategories, isValidIsbn, normalizeIsbn } from '@/lib/books';
-import { getBookSettings, writeBookAudit } from '@/lib/books-server';
 import { factsFromBookRow, suggestBookPrice } from '@/lib/book-pricing';
 
 export interface GenerateResult {
@@ -143,7 +142,7 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
   // 2. Lookup.
   let lookup: BookLookupResult | null = null;
   if (isbn) {
-    lookup = await lookupIsbn(isbn);
+    lookup = await lookupIsbnCached(isbn);
     if (!lookup) flags.push('no_lookup_data');
   }
 

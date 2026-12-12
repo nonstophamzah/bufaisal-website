@@ -85,6 +85,25 @@ export default function AdminBooksPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pricing, setPricing] = useState<PricingSettings>(DEFAULT_PRICING_SETTINGS);
+  // Paging (50 per page) — "Load more" appends the next page.
+  const [hasMore, setHasMore] = useState(false);
+  const [pageNo, setPageNo] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const next = pageNo + 1;
+      const data = await api<{ items: BookItem[]; hasMore: boolean }>(
+        `/api/admin/books?status=${tab}&page=${next}${q ? `&q=${encodeURIComponent(q)}` : ''}`
+      );
+      setItems((cur) => [...cur, ...data.items.filter((i) => !cur.some((c) => c.id === i.id))]);
+      setHasMore(data.hasMore);
+      setPageNo(next);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setLoadingMore(false);
+  };
 
   useEffect(() => {
     if (getToken()) setAuthed(true);
@@ -97,11 +116,13 @@ export default function AdminBooksPage() {
     setLoading(true);
     setError('');
     try {
-      const data = await api<{ items: BookItem[]; counts: Record<string, number> }>(
+      const data = await api<{ items: BookItem[]; counts: Record<string, number>; hasMore: boolean }>(
         `/api/admin/books?status=${tab}${q ? `&q=${encodeURIComponent(q)}` : ''}`
       );
       setItems(data.items);
       setCounts(data.counts);
+      setHasMore(data.hasMore);
+      setPageNo(0);
     } catch (e) {
       if ((e as Error).message === 'UNAUTHORIZED') setAuthed(false);
       else setError((e as Error).message);
@@ -249,6 +270,11 @@ export default function AdminBooksPage() {
           ) : (
             <RowCard key={item.id} item={item} tab={tab} onAct={act} />
           )
+        )}
+        {hasMore && !loading && (
+          <button onClick={loadMore} disabled={loadingMore} className="w-full py-3 rounded-lg border-2 border-black font-bold disabled:opacity-40">
+            {loadingMore ? 'Loading…' : `Load more (${items.length} of ${counts[tab] ?? '?'} shown)`}
+          </button>
         )}
           </>
         )}
@@ -580,11 +606,21 @@ function ApproveAllBar({
     if (!window.confirm(`Approve ${clean} book${clean === 1 ? '' : 's'} with no warnings? Flagged, keep-in-store and over-cap prices stay here for you to check.`)) return;
     setBusy(true);
     try {
-      const r = await api<{ approved: number; skipped: number }>('/api/admin/books', {
-        method: 'POST',
-        body: { action: 'approve_all' },
-      });
-      onDone(`✓ ${r.approved} approved and live.${r.skipped ? ` ${r.skipped} need a manual check.` : ''}`);
+      // Server works in batches of 40; keep calling until it says done.
+      let approved = 0;
+      let skipped = 0;
+      let after: string | null = null;
+      for (let i = 0; i < 200; i++) {
+        const r: { approved: number; skipped: number; next: string | null } = await api('/api/admin/books', {
+          method: 'POST',
+          body: { action: 'approve_all', after },
+        });
+        approved += r.approved;
+        skipped += r.skipped;
+        if (!r.next) break;
+        after = r.next;
+      }
+      onDone(`✓ ${approved} approved and live.${skipped ? ` ${skipped} need a manual check.` : ''}`);
     } catch (e) {
       onError((e as Error).message);
     }

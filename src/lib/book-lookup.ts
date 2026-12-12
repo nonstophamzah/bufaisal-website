@@ -30,16 +30,38 @@ export interface BookLookupResult {
   listPriceAed: number | null;
 }
 
-const TIMEOUT_MS = 8000;
+// 5s per request (scale spec 2026-12-13). Everything here runs after the
+// book is already saved, so a slow source never makes the uploader wait.
+const TIMEOUT_MS = 5000;
 
-async function getJson(url: string): Promise<unknown | null> {
+/** Set when a source timed out / errored / rate-limited — such a result must NOT be cached as "not found". */
+export interface LookupCtx {
+  failed: boolean;
+}
+
+async function getJson(url: string, ctx?: LookupCtx, attempt = 0): Promise<unknown | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
-    if (!res.ok) return null;
+    if (res.status === 404) return null; // a real "not found"
+    if (res.status === 429 || res.status >= 500) {
+      // Rate-limited / source down: one retry after a short pause.
+      if (attempt === 0) {
+        clearTimeout(t);
+        await new Promise((r) => setTimeout(r, 1200));
+        return getJson(url, ctx, 1);
+      }
+      if (ctx) ctx.failed = true;
+      return null;
+    }
+    if (!res.ok) {
+      if (ctx) ctx.failed = true;
+      return null;
+    }
     return await res.json();
   } catch {
+    if (ctx) ctx.failed = true; // timeout / network
     return null;
   } finally {
     clearTimeout(t);
@@ -65,12 +87,12 @@ function sameIsbn(a: string, b: string): boolean {
   return !!a && !!b && to13(a) === to13(b);
 }
 
-async function lookupGoogle(isbn: string): Promise<BookLookupResult | null> {
+async function lookupGoogle(isbn: string, ctx?: LookupCtx): Promise<BookLookupResult | null> {
   const key = process.env.GOOGLE_BOOKS_API_KEY;
   const url =
     `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=5` +
     (key ? `&key=${encodeURIComponent(key)}` : '');
-  const data = (await getJson(url)) as any;
+  const data = (await getJson(url, ctx)) as any;
   const items: any[] = Array.isArray(data?.items) ? data.items : [];
   const idsOf = (it: any): Array<{ type: string; identifier: string }> => it?.volumeInfo?.industryIdentifiers ?? [];
   // Google's isbn: search is fuzzy and can return ANOTHER EDITION first
@@ -112,9 +134,10 @@ async function lookupGoogle(isbn: string): Promise<BookLookupResult | null> {
   };
 }
 
-async function lookupOpenLibrary(isbn: string): Promise<BookLookupResult | null> {
+async function lookupOpenLibrary(isbn: string, ctx?: LookupCtx): Promise<BookLookupResult | null> {
   const data = (await getJson(
-    `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`
+    `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`,
+    ctx
   )) as any;
   const b = data?.[`ISBN:${isbn}`];
   if (!b || !str(b.title)) return null;
@@ -126,11 +149,11 @@ async function lookupOpenLibrary(isbn: string): Promise<BookLookupResult | null>
   // jscmd=data has no description; the works record sometimes does.
   let description: string | null = null;
   const workKey = await (async () => {
-    const ed = (await getJson(`https://openlibrary.org/isbn/${isbn}.json`)) as any;
+    const ed = (await getJson(`https://openlibrary.org/isbn/${isbn}.json`, ctx)) as any;
     return str(ed?.works?.[0]?.key);
   })();
   if (workKey) {
-    const work = (await getJson(`https://openlibrary.org${workKey}.json`)) as any;
+    const work = (await getJson(`https://openlibrary.org${workKey}.json`, ctx)) as any;
     description = str(typeof work?.description === 'string' ? work.description : work?.description?.value);
   }
 
@@ -160,29 +183,33 @@ async function lookupOpenLibrary(isbn: string): Promise<BookLookupResult | null>
  * Open Library edition + work shelf counts: physical format and the
  * "want to read" count (popularity signal). Best-effort, never throws.
  */
-export async function lookupOpenLibraryExtras(isbn: string): Promise<{ format: string | null; wantToRead: number | null; pageCount: number | null; publishDate: string | null }> {
-  const ed = (await getJson(`https://openlibrary.org/isbn/${isbn}.json`)) as any;
+export async function lookupOpenLibraryExtras(isbn: string, ctx?: LookupCtx): Promise<{ format: string | null; wantToRead: number | null; pageCount: number | null; publishDate: string | null }> {
+  const ed = (await getJson(`https://openlibrary.org/isbn/${isbn}.json`, ctx)) as any;
   const format = str(ed?.physical_format);
   const pageCount = typeof ed?.number_of_pages === 'number' ? ed.number_of_pages : null;
   const publishDate = str(ed?.publish_date);
   const workKey = str(ed?.works?.[0]?.key);
   let wantToRead: number | null = null;
   if (workKey) {
-    const shelves = (await getJson(`https://openlibrary.org${workKey}/bookshelves.json`)) as any;
+    const shelves = (await getJson(`https://openlibrary.org${workKey}/bookshelves.json`, ctx)) as any;
     const n = shelves?.counts?.want_to_read;
     if (typeof n === 'number') wantToRead = n;
   }
   return { format, wantToRead, pageCount, publishDate };
 }
 
-export async function lookupIsbn(rawIsbn: string | null | undefined): Promise<BookLookupResult | null> {
+/**
+ * Live lookup (no cache — use lookupIsbnCached in books-server for app code).
+ * Pass a ctx to learn whether a miss was real or a source failure.
+ */
+export async function lookupIsbn(rawIsbn: string | null | undefined, ctx: LookupCtx = { failed: false }): Promise<BookLookupResult | null> {
   const isbn = normalizeIsbn(rawIsbn);
   if (!isbn) return null;
   const [google, extras] = await Promise.all([
-    lookupGoogle(isbn),
-    lookupOpenLibraryExtras(isbn).catch(() => null),
+    lookupGoogle(isbn, ctx),
+    lookupOpenLibraryExtras(isbn, ctx).catch(() => null),
   ]);
-  const base = google ?? (await lookupOpenLibrary(isbn));
+  const base = google ?? (await lookupOpenLibrary(isbn, ctx));
   if (!base) return null;
   return {
     ...base,

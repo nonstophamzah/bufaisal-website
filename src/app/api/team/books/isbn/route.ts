@@ -11,8 +11,7 @@ import { rateLimit } from '@/lib/rate-limit';
 import { verifyOrigin } from '@/lib/verify-origin';
 import { verifyShopSessionToken } from '@/lib/shop-session';
 import { readIsbnFromPhoto } from '@/lib/book-generate';
-import { lookupIsbn } from '@/lib/book-lookup';
-import { getBookSettings } from '@/lib/books-server';
+import { getBookSettings, lookupIsbnCached } from '@/lib/books-server';
 import { isValidIsbn, normalizeIsbn } from '@/lib/books';
 
 export const dynamic = 'force-dynamic';
@@ -44,7 +43,7 @@ export async function POST(request: NextRequest) {
   }
   if (!isbn) return NextResponse.json({ isbn: null });
 
-  const [found, settings] = await Promise.all([lookupIsbn(isbn), getBookSettings()]);
+  const [found, settings] = await Promise.all([lookupIsbnCached(isbn), getBookSettings()]);
   return NextResponse.json({
     isbn,
     title: found?.title ?? null,

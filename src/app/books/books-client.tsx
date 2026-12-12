@@ -73,7 +73,8 @@ export default function BooksClient({ books, total, page, filters, counts, shelv
   const go = (patch: Partial<BookFilters>) => router.push(booksHref({ ...filters, ...patch }), { scroll: false });
 
   const visibleCategories = BOOK_CATEGORIES.filter((c) => (counts[c.slug] ?? 0) > 0);
-  const allCount = Object.values(counts).reduce((a, b) => a + b, 0);
+  // Distinct live books (a multi-category book counts once).
+  const allCount = counts.__all ?? 0;
 
   const Chip = ({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) => (
     <button

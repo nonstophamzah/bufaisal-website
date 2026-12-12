@@ -74,10 +74,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // unsold copies; book category pages only when they have stock (same
   // exactly-0 rule as the furniture categories above). Best-effort: if
   // the table doesn't exist yet the query errors and books are skipped.
-  const { data: bookRows } = await supabase
-    .from('book_items')
-    .select('published_slug, published_categories, updated_at')
-    .eq('status', 'published');
+  // Paged: PostgREST returns at most 1000 rows per request, so a single
+  // select would silently drop every book past the 1000th (scale spec).
+  const bookRows: Array<{ published_slug: string | null; published_categories: string[] | null; updated_at: string }> = [];
+  for (let from = 0; from < 50_000; from += 1000) {
+    const { data, error } = await supabase
+      .from('book_items')
+      .select('published_slug, published_categories, updated_at')
+      .eq('status', 'published')
+      .order('id', { ascending: true })
+      .range(from, from + 999);
+    if (error || !data?.length) break;
+    bookRows.push(...data);
+    if (data.length < 1000) break;
+  }
 
   const bookEntries: MetadataRoute.Sitemap = (bookRows || [])
     .filter((b) => b.published_slug)

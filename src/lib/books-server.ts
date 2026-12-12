@@ -2,6 +2,8 @@
 
 import { waitUntil } from '@vercel/functions';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { lookupIsbn, type BookLookupResult, type LookupCtx } from '@/lib/book-lookup';
+import { normalizeIsbn } from '@/lib/books';
 import {
   DEFAULT_DELIVERY_SETTINGS,
   DEFAULT_PRICING_SETTINGS,
@@ -156,4 +158,41 @@ export async function getBookSettings(): Promise<BookSettings> {
     console.error('[books] settings read failed, using defaults:', err);
     return parseBookSettings([]);
   }
+}
+
+// ── ISBN lookup cache (book_isbn_cache, migration 029) ──
+// Scale spec 2026-12-13: never look the same ISBN up twice. A found book is
+// cached for good; a found-but-partial result (one source timed out) is
+// retried after a day; a real "not found" is retried after 7 days (new
+// editions get added). Source failures (timeout / 429 / 5xx) are never
+// cached as "not found". Any cache error falls back to a live lookup.
+
+const DAY_MS = 86_400_000;
+
+export async function lookupIsbnCached(rawIsbn: string | null | undefined): Promise<BookLookupResult | null> {
+  const isbn = normalizeIsbn(rawIsbn);
+  if (!isbn) return null;
+  const db = booksDb();
+  try {
+    const { data: row } = await db.from('book_isbn_cache').select('found, complete, data, fetched_at').eq('isbn', isbn).maybeSingle();
+    if (row) {
+      const age = Date.now() - new Date(row.fetched_at as string).getTime();
+      if (row.found && row.complete) return row.data as BookLookupResult;
+      if (row.found && age < DAY_MS) return row.data as BookLookupResult;
+      if (!row.found && age < 7 * DAY_MS) return null;
+    }
+  } catch (err) {
+    console.error('[books] isbn cache read failed:', err);
+  }
+
+  const ctx: LookupCtx = { failed: false };
+  const result = await lookupIsbn(isbn, ctx);
+  if (result || !ctx.failed) {
+    const { error } = await db.from('book_isbn_cache').upsert(
+      { isbn, found: !!result, complete: !!result && !ctx.failed, data: result, fetched_at: new Date().toISOString() },
+      { onConflict: 'isbn' }
+    );
+    if (error) console.error('[books] isbn cache write failed:', error.message);
+  }
+  return result;
 }

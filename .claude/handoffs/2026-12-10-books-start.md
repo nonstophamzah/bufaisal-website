@@ -110,3 +110,21 @@ Changes:
 - **Public:** "⭐ Popular pick" badge (card + page) from `published_popular`; New → `NewCondition` in JSON-LD.
 - **Main site** (approved exception): "Books" nav link in `Navbar.tsx`; `BooksBanner` on the homepage through a new optional `topBanner` prop on `ShopClient` (/shop passes nothing → unchanged).
 - **Not done (Hamzah said wait):** the "All" count on /books sums the category counts, so it double-counts multi-category books.
+
+### Scale pass (2026-12-13, same branch) — 100–150 uploads/day, thousands of books
+- **ISBN cache.** `book_isbn_cache` table + `lookupIsbnCached()` in books-server, used by the upload preview, the AI job and the test tool.
+  - A found book is never fetched again.
+  - A partial result (one source timed out) is retried after 1 day; a real not-found after 7 days.
+  - Source failures are never cached.
+- **Lookup timeout** 8s → 5s, with one retry on 429/5xx. Save never waits for the lookup or the AI (both run in `waitUntil`).
+- **Photos:** max 300 KB (was 400).
+- **Indexes (029 §5b):** feed (published_at), price sort, published ISBN, trigram GIN on title/author/ai_title (`pg_trgm` in the `extensions` schema).
+- **Counts:** `book_category_counts()` RPC — one query instead of 18, plus a distinct `total`. This also FIXES the "All" double-count (`counts.__all`).
+- **Sitemap:** books paged 1000 at a time (was silently capped at 1000).
+- **Admin list:** 50 per page with "Load more". Explicit columns (no `lookup_raw` / stored schema).
+- **Approve all:** batches of 40 with an `after` id cursor; the client loops.
+- **Load test:** local Postgres 16 with migrations 026–029, then pgbench (50 runs per query). Tried running the full app locally; downloading the PostgREST binary was blocked by auto-mode, so only the database was tested.
+  - At 2,000 books every page query took 0.9–2.8 ms.
+  - At 10,000 books the worst was 12.8 ms (search).
+  - Dummy rows deleted.
+- **Pending:** `GOOGLE_BOOKS_API_KEY` must be created by Hamzah and added in Vercel.

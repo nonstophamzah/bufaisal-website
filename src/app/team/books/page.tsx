@@ -259,7 +259,7 @@ export default function TeamBooksPage() {
     let payload: Blob = file;
     try {
       payload = await imageCompression(file, {
-        maxSizeMB: 0.4,
+        maxSizeMB: 0.3, // ~300 KB (scale spec 2026-12-13)
         maxWidthOrHeight: 1600,
         useWebWorker: true,
         fileType: 'image/jpeg',
