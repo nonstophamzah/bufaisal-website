@@ -9,12 +9,17 @@
 import { REF_SHORT, type RefCode } from '@/lib/attribution';
 
 export type BookStatus = 'processing' | 'pending' | 'published' | 'held' | 'sold' | 'archived';
-export type BookGrade = 'Excellent' | 'Good' | 'Fair';
+export type BookGrade = 'New' | 'Excellent' | 'Good' | 'Fair';
 
-export const BOOK_GRADES: BookGrade[] = ['Excellent', 'Good', 'Fair'];
+export const BOOK_GRADES: BookGrade[] = ['New', 'Excellent', 'Good', 'Fair'];
+
+/** Display label — 'New' is stored as 'New' but shown as "New / sealed". */
+export function bookGradeLabel(g: string | null | undefined): string {
+  return g === 'New' ? 'New / sealed' : g ?? 'Used';
+}
 
 /** Quick-tap price tiers on the upload screen. Any other price can be typed. */
-export const BOOK_PRICE_TIERS = [10, 15, 20, 25] as const;
+export const BOOK_PRICE_TIERS = [10, 15, 20, 25, 30, 35, 40] as const;
 
 /**
  * Instagram link for the books empty state. Points at the main Bufaisal
@@ -99,6 +104,7 @@ export const BOOK_PUBLIC_COLUMNS = [
   'published_author',
   'published_category',
   'published_categories',
+  'published_popular',
   'published_format',
   'published_language',
   'published_publisher',
@@ -131,6 +137,7 @@ export const BOOK_CARD_COLUMNS = [
   'published_author',
   'published_category',
   'published_categories',
+  'published_popular',
   'published_slug',
   'published_price_aed',
   'published_condition_grade',
@@ -161,6 +168,7 @@ export interface PublicBook {
   published_slug: string | null;
   published_price_aed: number | null;
   published_condition_grade: string | null;
+  published_popular?: boolean | null;
   published_at: string | null;
   worker_photo_front_url: string | null;
   worker_photo_back_url?: string | null;
@@ -182,6 +190,21 @@ export interface BookItem extends Record<string, unknown> {
   worker_price_aed: number;
   worker_note: string | null;
   shelf_location?: string | null;
+  worker_list_price_aed?: number | null;
+  worker_format?: string | null;
+  keep_in_store_override?: boolean | null;
+  lookup_format?: string | null;
+  lookup_list_price_aed?: number | null;
+  lookup_ratings_count?: number | null;
+  lookup_want_to_read?: number | null;
+  suggested_price_aed?: number | null;
+  suggested_reason?: string | null;
+  keep_in_store?: boolean | null;
+  popular?: boolean | null;
+  popular_reason?: string | null;
+  admin_popular?: boolean | null;
+  published_popular?: boolean | null;
+  admin_removed_reason?: string | null;
   worker_photo_front_url: string;
   worker_photo_back_url: string;
   worker_photo_3_url: string | null;
@@ -191,6 +214,8 @@ export interface BookItem extends Record<string, unknown> {
   lookup_publisher: string | null;
   lookup_published_date: string | null;
   lookup_page_count: number | null;
+  lookup_language?: string | null;
+  lookup_categories?: string[] | null;
   lookup_isbn_13: string | null;
   lookup_isbn_10: string | null;
   ai_title: string | null;
@@ -289,7 +314,7 @@ export function buildBookWhatsAppUrl(book: PublicBook, ref?: RefCode | string): 
   const lines: string[] = [BOOK_ORDER_MARKER, 'Hi! Is this book still available?', ''];
   const title = book.published_title ?? 'Book';
   lines.push(`📖 ${title}${book.published_author ? ` — ${book.published_author}` : ''}`);
-  if (book.published_condition_grade) lines.push(`✨ Condition: ${book.published_condition_grade}`);
+  if (book.published_condition_grade) lines.push(`✨ Condition: ${bookGradeLabel(book.published_condition_grade)}`);
   if (book.published_price_aed) lines.push(`💰 ${book.published_price_aed} AED`);
   if (book.published_isbn_13) lines.push(`🔖 ISBN ${book.published_isbn_13}`);
   const short = ref ? REF_SHORT[ref as RefCode] : undefined;
@@ -390,10 +415,14 @@ export interface CartOrderDetails {
   emirate?: string;
   area?: string;
   note?: string;
+  /** AED, from the order API (server-computed). 0 = free. Undefined = not shown. */
+  deliveryFee?: number | null;
+  /** Books subtotal + delivery fee, from the order API. */
+  total?: number | null;
 }
 
 export const UAE_EMIRATES = [
-  'Ajman', 'Sharjah', 'Dubai', 'Abu Dhabi', 'Umm Al Quwain', 'Ras Al Khaimah', 'Fujairah',
+  'Ajman', 'Sharjah', 'Dubai', 'Abu Dhabi', 'Al Ain', 'Umm Al Quwain', 'Ras Al Khaimah', 'Fujairah',
 ] as const;
 
 /**
@@ -414,11 +443,16 @@ export function buildCartWhatsAppUrl(items: CartBook[], d: CartOrderDetails, ref
     // apart (searchable in /admin/books).
     // 📍 = shelf/box, so whoever answers can walk straight to the copy.
     lines.push(
-      `${i + 1}. ${b.title}${b.author ? ` — ${b.author}` : ''} (${b.condition ?? 'Used'}) — ${b.price} AED #${b.slug.slice(-6)}` +
+      `${i + 1}. ${b.title}${b.author ? ` — ${b.author}` : ''} (${bookGradeLabel(b.condition)}) — ${b.price} AED #${b.slug.slice(-6)}` +
         (b.location ? ` 📍${b.location}` : '')
     );
   });
-  lines.push('', `💰 Books subtotal: ${subtotal} AED`, '');
+  lines.push('', `💰 Books subtotal: ${subtotal} AED`);
+  if (typeof d.deliveryFee === 'number') {
+    lines.push(d.method === 'pickup' ? '🚚 Delivery: none (pickup)' : `🚚 Delivery fee: ${d.deliveryFee === 0 ? 'FREE' : `${d.deliveryFee} AED`}`);
+    lines.push(`🧾 Total: ${typeof d.total === 'number' ? d.total : subtotal + d.deliveryFee} AED`);
+  }
+  lines.push('');
   lines.push(`👤 Name: ${d.name}`);
   if (d.phone) lines.push(`📞 ${d.phone}`);
   if (d.method === 'pickup') {

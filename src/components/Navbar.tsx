@@ -36,6 +36,7 @@ export default function Navbar() {
     { href: '/', label: t('Home', 'الرئيسية') },
     { href: '/shop', label: t('Shop', 'تسوّق') },
     { href: '/categories', label: t('Categories', 'الأقسام') },
+    { href: '/books', label: t('Books', 'الكتب') },
     { href: '/about', label: t('About', 'من نحن') },
     { href: '/contact', label: t('Contact', 'اتصل بنا') },
   ];

@@ -5,7 +5,10 @@
 //      BOOK_HOLD_HOURS (they disappear from the site for everyone else),
 //   2. confirmation screen with the order number + a tap-to-open WhatsApp
 //      button (a user tap, so mobile browsers never block the app switch).
-// No delivery fee is quoted (2026-12-11) — staff confirm it in the chat.
+// Delivery fees (launch spec 2026-12-12): per-emirate fee from admin
+// settings, free from the threshold up, pickup free. Shown here for the
+// customer; the order API recomputes the fee server-side and that value is
+// what goes into the order + WhatsApp message.
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -19,6 +22,7 @@ import { REF_SHORT, type RefCode } from '@/lib/attribution';
 import {
   BOOK_HOLD_HOURS,
   UAE_EMIRATES,
+  bookGradeLabel,
   bookPhotoUrl,
   buildCartWhatsAppUrl,
   normalizeUaeMobile,
@@ -26,6 +30,7 @@ import {
   type CartOrderDetails,
 } from '@/lib/books';
 import { trackBookOrderSent } from '../book-tracking';
+import { DEFAULT_DELIVERY_SETTINGS, deliveryFee, type DeliverySettings } from '@/lib/book-pricing';
 
 const DETAILS_KEY = 'bufaisal_books_order_details_v1';
 
@@ -40,7 +45,24 @@ export default function BooksCartPage() {
   const [phone, setPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [placed, setPlaced] = useState<{ orderNo: string; url: string; items: CartBook[]; subtotal: number } | null>(null);
+  const [placed, setPlaced] = useState<{
+    orderNo: string;
+    url: string;
+    items: CartBook[];
+    subtotal: number;
+    fee: number | null;
+    total: number | null;
+  } | null>(null);
+  const [delivery, setDelivery] = useState<DeliverySettings>(DEFAULT_DELIVERY_SETTINGS);
+
+  useEffect(() => {
+    fetch('/api/books/settings', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.fees) setDelivery({ fees: d.fees, freeThreshold: d.freeThreshold });
+      })
+      .catch(() => {});
+  }, []);
 
   const { refreshAvailability } = cart;
   useEffect(() => {
@@ -59,6 +81,9 @@ export default function BooksCartPage() {
 
   const available = cart.items.filter((b) => !cart.unavailable.has(b.id));
   const phoneOk = !!normalizeUaeMobile(phone);
+  const subtotal = available.reduce((sum, b) => sum + b.price, 0);
+  const fee = deliveryFee(method, method === 'delivery' ? emirate : null, subtotal, delivery);
+  const toFree = Math.max(0, delivery.freeThreshold - subtotal);
   const valid =
     available.length > 0 && name.trim().length > 1 && phoneOk && (method === 'pickup' || (emirate && area.trim()));
 
@@ -102,9 +127,15 @@ export default function BooksCartPage() {
       } else {
         const locs: Record<string, string> = data.locations ?? {};
         const withLoc = available.map((b) => ({ ...b, location: locs[b.id] ?? null }));
-        const url = buildCartWhatsAppUrl(withLoc, { ...details, orderNo: data.order_no }, ref);
-        trackBookOrderSent(available.length, cart.subtotal);
-        setPlaced({ orderNo: data.order_no, url, items: available, subtotal: cart.subtotal });
+        const srvFee: number | null = typeof data.delivery_fee === 'number' ? data.delivery_fee : null;
+        const srvTotal: number | null = typeof data.total === 'number' ? data.total : null;
+        const url = buildCartWhatsAppUrl(
+          withLoc,
+          { ...details, orderNo: data.order_no, deliveryFee: srvFee, total: srvTotal },
+          ref
+        );
+        trackBookOrderSent(available.length, subtotal);
+        setPlaced({ orderNo: data.order_no, url, items: available, subtotal: Number(data.subtotal ?? subtotal), fee: srvFee, total: srvTotal });
         cart.clear();
         window.scrollTo({ top: 0 });
       }
@@ -149,6 +180,18 @@ export default function BooksCartPage() {
             <span>{t('Books subtotal', 'مجموع الكتب')}</span>
             <span>AED {placed.subtotal}</span>
           </div>
+          {placed.fee !== null && (
+            <>
+              <div className="flex justify-between">
+                <span>{t('Delivery', 'التوصيل')}</span>
+                <span>{placed.fee === 0 ? t('FREE', 'مجاني') : `AED ${placed.fee}`}</span>
+              </div>
+              <div className="flex justify-between font-bold">
+                <span>{t('Total', 'المجموع')}</span>
+                <span>AED {placed.total ?? placed.subtotal + placed.fee}</span>
+              </div>
+            </>
+          )}
         </div>
         <Link href="/books" className="inline-block underline text-sm">{t('Keep browsing', 'متابعة التصفح')}</Link>
       </div>
@@ -177,7 +220,7 @@ export default function BooksCartPage() {
                     <img src={bookPhotoUrl(b.photo, 256) ?? ''} alt="" className="w-12 h-[72px] object-cover rounded bg-gray-100" />
                     <div className="flex-1 min-w-0 text-sm">
                       <Link href={`/books/${b.slug}`} className="font-bold line-clamp-2">{b.title}</Link>
-                      <p className="text-gray-500 text-xs">{b.condition}</p>
+                      <p className="text-gray-500 text-xs">{bookGradeLabel(b.condition)}</p>
                     </div>
                     {gone ? (
                       <span className="text-red-600 text-xs font-bold">{t('No longer available', 'لم يعد متوفراً')}</span>
@@ -192,8 +235,15 @@ export default function BooksCartPage() {
               })}
               <div className="flex justify-between font-bold border-t pt-3">
                 <span>{t('Books subtotal', 'مجموع الكتب')} ({available.length})</span>
-                <span>AED {cart.subtotal}</span>
+                <span>AED {subtotal}</span>
               </div>
+              {available.length > 0 && (
+                <p className={`text-sm font-bold rounded-lg px-3 py-2 ${toFree > 0 ? 'bg-yellow/40' : 'bg-green-50 text-green-800'}`}>
+                  {toFree > 0
+                    ? t(`Add AED ${toFree} more for free delivery`, `أضف ${toFree} درهم للحصول على توصيل مجاني`)
+                    : t('✓ Free delivery on this order', '✓ توصيل مجاني لهذا الطلب')}
+                </p>
+              )}
             </section>
 
             <section className="space-y-4">
@@ -236,7 +286,10 @@ export default function BooksCartPage() {
                     <select value={emirate} onChange={(e) => setEmirate(e.target.value)} className="mt-1 w-full px-3 py-3 rounded-lg border border-gray-300 bg-white font-normal text-base">
                       <option value="">{t('Choose…', 'اختر…')}</option>
                       {UAE_EMIRATES.map((e) => (
-                        <option key={e}>{e}</option>
+                        <option key={e} value={e}>
+                          {e}
+                          {typeof delivery.fees[e] === 'number' ? ` — ${subtotal >= delivery.freeThreshold ? t('free', 'مجاني') : `AED ${delivery.fees[e]}`}` : ''}
+                        </option>
                       ))}
                     </select>
                   </label>
@@ -258,6 +311,24 @@ export default function BooksCartPage() {
                   `سيتم حجز كتبك لمدة ${BOOK_HOLD_HOURS} ساعة. يؤكد فريقنا الطلب والتوصيل عبر واتساب قبل الدفع.`
                 )}
               </p>
+
+              {/* Total — appears once the fee is known (emirate chosen, or pickup) */}
+              <div className="rounded-lg border border-gray-200 p-3 space-y-1 text-sm">
+                <div className="flex justify-between">
+                  <span>{t('Books', 'الكتب')}</span>
+                  <span>AED {subtotal}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>{method === 'pickup' ? t('Pickup in Ajman', 'استلام من عجمان') : t('Delivery', 'التوصيل')}</span>
+                  <span>
+                    {fee === null ? t('choose your emirate', 'اختر الإمارة') : fee === 0 ? t('FREE', 'مجاني') : `AED ${fee}`}
+                  </span>
+                </div>
+                <div className="flex justify-between font-bold text-base border-t pt-1">
+                  <span>{t('Total', 'المجموع')}</span>
+                  <span>{fee === null ? '—' : `AED ${subtotal + fee}`}</span>
+                </div>
+              </div>
 
               {error && <div className="rounded-lg bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-sm">{error}</div>}
 

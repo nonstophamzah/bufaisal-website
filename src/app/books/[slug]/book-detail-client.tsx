@@ -10,7 +10,7 @@ import { ArrowLeft, Camera, Check, ShoppingBag, Truck } from 'lucide-react';
 import { useLang } from '@/lib/lang';
 import { trackViewContent } from '@/lib/fbpixel';
 import { useBookCart } from '@/lib/book-cart';
-import { bookPhotoUrl, getBookCategoryByName, type PublicBook } from '@/lib/books';
+import { bookGradeLabel, bookPhotoUrl, getBookCategoryByName, type PublicBook } from '@/lib/books';
 import BookCard from '../book-card';
 import { trackAddToCartBook } from '../book-tracking';
 
@@ -23,6 +23,7 @@ interface Props {
 }
 
 const CONDITION_GUIDE: Array<{ grade: string; en: string; ar: string }> = [
+  { grade: 'New', en: 'New / sealed — never read', ar: 'جديد / مغلف — لم يُقرأ' },
   { grade: 'Excellent', en: 'Almost new', ar: 'شبه جديد' },
   { grade: 'Good', en: 'Normal reading wear', ar: 'آثار قراءة عادية' },
   { grade: 'Fair', en: 'Visible wear, fully readable', ar: 'آثار واضحة، قابل للقراءة بالكامل' },
@@ -202,7 +203,10 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
               <div className="flex items-center gap-3">
                 <p className="font-heading text-3xl">AED {book.published_price_aed}</p>
                 {book.published_condition_grade && (
-                  <span className="text-xs font-bold px-2 py-1 rounded bg-yellow">{book.published_condition_grade}</span>
+                  <span className="text-xs font-bold px-2 py-1 rounded bg-yellow">{bookGradeLabel(book.published_condition_grade)}</span>
+                )}
+                {book.published_popular && (
+                  <span className="text-xs font-bold px-2 py-1 rounded bg-black text-yellow">⭐ {t('Popular pick', 'الأكثر طلباً')}</span>
                 )}
               </div>
               {book.worker_note && (
@@ -262,7 +266,7 @@ export default function BookDetailClient({ book, byAuthor, inCategory, unavailab
               <ul className="text-sm space-y-1">
                 {CONDITION_GUIDE.map((c) => (
                   <li key={c.grade} className={c.grade === book.published_condition_grade ? 'font-bold' : 'text-gray-600'}>
-                    {c.grade} — {isAr ? c.ar : c.en}
+                    {bookGradeLabel(c.grade)} — {isAr ? c.ar : c.en}
                   </li>
                 ))}
               </ul>

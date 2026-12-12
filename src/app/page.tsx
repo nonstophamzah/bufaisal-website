@@ -5,6 +5,7 @@ import { ShopItem } from '@/lib/supabase';
 import { CATEGORY_SLUG_MAP, SHOP_PAGE_SIZE, resolveCategorySlug } from '@/lib/constants';
 import ShopClient from './shop/shop-client';
 import Navbar from '@/components/Navbar';
+import BooksBanner from '@/components/BooksBanner';
 import Footer from '@/components/Footer';
 import WhatsAppFloat from '@/components/WhatsAppFloat';
 import { LOCAL_BUSINESS_SCHEMAS } from '@/lib/local-business-schema';
@@ -331,6 +332,7 @@ export default async function HomePage({ searchParams }: Props) {
             initialCategory={category || ''}
             initialHasMore={hasMore}
             basePath="/"
+            topBanner={<BooksBanner />}
           />
         </Suspense>
       </main>

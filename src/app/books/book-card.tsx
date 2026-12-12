@@ -6,7 +6,7 @@ import { Check, Plus } from 'lucide-react';
 import { useLang } from '@/lib/lang';
 import { useBookCart } from '@/lib/book-cart';
 import { trackAddToCartBook } from './book-tracking';
-import type { PublicBook } from '@/lib/books';
+import { bookGradeLabel, type PublicBook } from '@/lib/books';
 
 /** Grid card: 2:3 book-shaped photo, title, author, condition, price, Add to cart. */
 const GRID_SIZES =
@@ -42,7 +42,12 @@ export default function BookCard({
           )}
           {book.published_condition_grade && (
             <span className="absolute top-2 start-2 bg-white/90 text-[11px] font-bold px-2 py-0.5 rounded">
-              {book.published_condition_grade}
+              {bookGradeLabel(book.published_condition_grade)}
+            </span>
+          )}
+          {book.published_popular && (
+            <span className="absolute bottom-2 start-2 bg-yellow text-black text-[11px] font-bold px-2 py-0.5 rounded">
+              ⭐ {t('Popular pick', 'الأكثر طلباً')}
             </span>
           )}
         </div>

@@ -14,10 +14,29 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, Check, Clock, ExternalLink, Loader2, MessageCircle, Phone, RefreshCw, X } from 'lucide-react';
-import { BOOK_CATEGORY_NAMES, BOOK_GRADES, BOOK_HOLD_HOURS, MAX_BOOK_CATEGORIES, bookPhotoUrl, type BookItem } from '@/lib/books';
+import { BOOK_CATEGORY_NAMES, BOOK_GRADES, BOOK_HOLD_HOURS, MAX_BOOK_CATEGORIES, UAE_EMIRATES, bookGradeLabel, bookPhotoUrl, type BookItem } from '@/lib/books';
+import {
+  DEFAULT_PRICING_SETTINGS,
+  detectKind,
+  factsFromBookRow,
+  priceNeedsApproval,
+  type PricingSettings,
+} from '@/lib/book-pricing';
+
+/** Over-cap price reasons for a Pending row at a given price. */
+function approvalReasons(item: BookItem, price: number, pricing: PricingSettings): string[] {
+  const facts = factsFromBookRow(item);
+  return priceNeedsApproval(price, { ...facts, kind: detectKind(facts) }, pricing);
+}
+
+/** Same rule the server uses for Approve all. */
+function bulkApprovable(item: BookItem, pricing: PricingSettings): boolean {
+  if ((item.ai_flags ?? []).length || item.keep_in_store) return false;
+  return approvalReasons(item, item.admin_price_aed ?? item.worker_price_aed, pricing).length === 0;
+}
 
 const SESSION_KEY = 'admin_session';
-type Tab = 'orders' | 'pending' | 'published' | 'sold' | 'archived' | 'processing';
+type Tab = 'orders' | 'pending' | 'published' | 'sold' | 'archived' | 'processing' | 'settings';
 const TABS: { id: Tab; label: string }[] = [
   { id: 'orders', label: 'Orders' },
   { id: 'pending', label: 'Pending' },
@@ -25,6 +44,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'sold', label: 'Sold' },
   { id: 'archived', label: 'Rejected / Removed' },
   { id: 'processing', label: 'Processing' },
+  { id: 'settings', label: 'Settings & test' },
 ];
 
 function getToken(): string | null {
@@ -64,6 +84,7 @@ export default function AdminBooksPage() {
   const [q, setQ] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [pricing, setPricing] = useState<PricingSettings>(DEFAULT_PRICING_SETTINGS);
 
   useEffect(() => {
     if (getToken()) setAuthed(true);
@@ -72,7 +93,7 @@ export default function AdminBooksPage() {
   useEffect(() => setNotice(''), [tab]);
 
   const load = useCallback(async () => {
-    if (tab === 'orders') return;
+    if (tab === 'orders' || tab === 'settings') return;
     setLoading(true);
     setError('');
     try {
@@ -91,6 +112,14 @@ export default function AdminBooksPage() {
   useEffect(() => {
     if (authed) load();
   }, [authed, load]);
+
+  // Pricing settings drive the "needs approval" badges on Pending.
+  useEffect(() => {
+    if (!authed) return;
+    api<{ settings: { pricing: PricingSettings } }>('/api/admin/books/settings')
+      .then((d) => setPricing(d.settings.pricing))
+      .catch(() => {});
+  }, [authed, tab]);
 
   const login = async () => {
     setLoginError('');
@@ -172,7 +201,7 @@ export default function AdminBooksPage() {
       </nav>
 
       <div className="max-w-5xl mx-auto p-4 space-y-4">
-        <div className={`flex gap-2 ${tab === 'orders' ? 'hidden' : ''}`}>
+        <div className={`flex gap-2 ${tab === 'orders' || tab === 'settings' ? 'hidden' : ''}`}>
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -192,13 +221,16 @@ export default function AdminBooksPage() {
             <button onClick={() => setError('')} aria-label="Dismiss" className="shrink-0"><X size={16} /></button>
           </div>
         )}
-        {tab === 'orders' ? (
+        {tab === 'settings' ? (
+          <SettingsPanel onAuthError={() => setAuthed(false)} onSaved={setPricing} />
+        ) : tab === 'orders' ? (
           <OrdersPanel onAuthError={() => setAuthed(false)} />
         ) : (
           <>
-        {tab === 'pending' && items.some((i) => !(i.ai_flags ?? []).length) && (
+        {tab === 'pending' && items.some((i) => bulkApprovable(i, pricing)) && (
           <ApproveAllBar
             items={items}
+            pricing={pricing}
             onDone={(msg) => {
               setError('');
               setNotice(msg);
@@ -213,7 +245,7 @@ export default function AdminBooksPage() {
 
         {items.map((item) =>
           tab === 'pending' ? (
-            <PendingCard key={item.id} item={item} onAct={act} />
+            <PendingCard key={item.id} item={item} onAct={act} pricing={pricing} />
           ) : (
             <RowCard key={item.id} item={item} tab={tab} onAct={act} />
           )
@@ -254,9 +286,11 @@ const FLAG_TEXT: Record<string, string> = {
 function PendingCard({
   item,
   onAct,
+  pricing,
 }: {
   item: BookItem;
   onAct: (id: string, action: string, edits?: Record<string, unknown>) => Promise<void>;
+  pricing: PricingSettings;
 }) {
   const [title, setTitle] = useState(item.admin_title ?? item.ai_title ?? item.lookup_title ?? '');
   const [author, setAuthor] = useState(item.admin_author ?? item.ai_author ?? item.lookup_authors?.join(', ') ?? '');
@@ -332,6 +366,49 @@ function PendingCard({
         </div>
       </div>
 
+      {/* Price + popularity (launch spec §3–4) */}
+      <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 text-sm space-y-2">
+        {item.keep_in_store ? (
+          <p className="font-bold text-red-700">
+            🚫 {item.suggested_reason ?? 'Keep in store'}
+            {item.keep_in_store_override ? ' — uploader chose to list it online anyway.' : ''}
+          </p>
+        ) : item.suggested_reason ? (
+          <p>
+            💡 Suggested <b>{item.suggested_reason}</b>
+            {item.worker_list_price_aed ? <span className="text-gray-500"> · sticker AED {item.worker_list_price_aed}</span> : null}
+          </p>
+        ) : (
+          <p className="text-gray-500">No price suggestion yet (older upload).</p>
+        )}
+        {approvalReasons(item, Number(price) || 0, pricing).length > 0 && (
+          <p className="font-bold text-orange-700">
+            ⚠ Needs your approval: {approvalReasons(item, Number(price) || 0, pricing).join(' · ')}. Not included in Approve all.
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${(item.admin_popular ?? item.popular) ? 'bg-yellow text-black' : 'bg-gray-200 text-gray-600'}`}>
+            {(item.admin_popular ?? item.popular) ? '⭐ Popular' : 'Not popular'}
+          </span>
+          <span className="text-xs text-gray-500">
+            {item.popular_reason ? `${item.popular_reason} · ` : ''}
+            Google ratings: {item.lookup_ratings_count ?? '—'} · Open Library want-to-read: {item.lookup_want_to_read ?? '—'}
+            {item.admin_popular !== null && item.admin_popular !== undefined ? ' · set by admin' : ''}
+          </span>
+          <button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await onAct(item.id, 'set_popular', { popular: !(item.admin_popular ?? item.popular) });
+              setBusy(false);
+            }}
+            className="ml-auto px-3 py-1 rounded border border-gray-300 text-xs font-bold bg-white"
+          >
+            {(item.admin_popular ?? item.popular) ? 'Turn Popular off' : 'Mark Popular'}
+          </button>
+        </div>
+      </div>
+
       <div className="grid sm:grid-cols-2 gap-3">
         <label className="text-xs font-bold text-gray-500">
           TITLE
@@ -374,7 +451,7 @@ function PendingCard({
             CONDITION
             <select value={grade} onChange={(e) => setGrade(e.target.value as typeof grade)} className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-sm text-black font-normal">
               {BOOK_GRADES.map((g) => (
-                <option key={g}>{g}</option>
+                <option key={g} value={g}>{bookGradeLabel(g)}</option>
               ))}
             </select>
           </label>
@@ -487,18 +564,20 @@ function RowCard({
 
 function ApproveAllBar({
   items,
+  pricing,
   onDone,
   onError,
 }: {
   items: BookItem[];
+  pricing: PricingSettings;
   onDone: (msg: string) => void;
   onError: (msg: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const clean = items.filter((i) => !(i.ai_flags ?? []).length).length;
+  const clean = items.filter((i) => bulkApprovable(i, pricing)).length;
   const flagged = items.length - clean;
   const run = async () => {
-    if (!window.confirm(`Approve ${clean} book${clean === 1 ? '' : 's'} with no warnings? Flagged books stay here for you to check.`)) return;
+    if (!window.confirm(`Approve ${clean} book${clean === 1 ? '' : 's'} with no warnings? Flagged, keep-in-store and over-cap prices stay here for you to check.`)) return;
     setBusy(true);
     try {
       const r = await api<{ approved: number; skipped: number }>('/api/admin/books', {
@@ -538,6 +617,8 @@ interface OrderRow {
   area: string | null;
   note: string | null;
   subtotal_aed: number;
+  delivery_fee_aed?: number | null;
+  total_aed?: number | null;
   item_count: number;
   hold_expires_at: string;
   created_at: string;
@@ -680,6 +761,18 @@ function OrdersPanel({ onAuthError }: { onAuthError: () => void }) {
                 <span>Books subtotal ({o.item_count})</span>
                 <span>AED {o.subtotal_aed}</span>
               </div>
+              {typeof o.delivery_fee_aed === 'number' && (
+                <>
+                  <div className="flex justify-between text-sm">
+                    <span>{o.method === 'pickup' ? 'Pickup' : 'Delivery fee'}</span>
+                    <span>{o.delivery_fee_aed === 0 ? 'FREE' : `AED ${o.delivery_fee_aed}`}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-sm">
+                    <span>Total</span>
+                    <span>AED {o.total_aed ?? o.subtotal_aed + o.delivery_fee_aed}</span>
+                  </div>
+                </>
+              )}
             </div>
 
             {o.status === 'pending' && (
@@ -698,6 +791,287 @@ function OrdersPanel({ onAuthError }: { onAuthError: () => void }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ── Settings & "Test an ISBN" (launch spec §1, §4 + Hamzah's condition 3) ──
+
+interface AdminSettings {
+  delivery: { fees: Record<string, number>; freeThreshold: number };
+  pricing: PricingSettings;
+}
+
+interface TestRow {
+  isbn: string;
+  found: boolean;
+  source?: string;
+  title?: string | null;
+  author?: string | null;
+  format?: string | null;
+  publishedDate?: string | null;
+  pageCount?: number | null;
+  language?: string | null;
+  subjects?: string[];
+  listPriceAed?: number | null;
+  googleRatings?: number | null;
+  wantToRead?: number | null;
+  kind?: string;
+  suggestedNow?: number | null;
+  reasonNow?: string;
+  keepInStore?: boolean;
+  wouldBePopular?: boolean;
+  popularReason?: string | null;
+  suggestedIfPopularOn?: number | null;
+  reasonIfPopularOn?: string;
+}
+
+// The 10-book sample report. Text after the ISBN is just a label; lines
+// without a valid ISBN are skipped (scan your own Arabic / older books in).
+const SAMPLE_ISBNS = `9781612680194  Rich Dad Poor Dad
+9781408855652  Harry Potter and the Philosopher's Stone
+9780141346809  Percy Jackson: The Lightning Thief
+9780091906818  How to Win Friends and Influence People
+9781509804757  The Gruffalo (children's picture book)
+9780141345659  The Fault in Our Stars (Young Adult)
+9780321558237  Campbell Biology 9th ed. (old textbook)
+ARABIC — replace with the ISBN of an Arabic book from the shop
+9781250178633  The Women, Kristin Hannah (recent hardcover)
+9780552149518  The Da Vinci Code (older paperback)`;
+
+function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSaved: (p: PricingSettings) => void }) {
+  const [s, setS] = useState<AdminSettings | null>(null);
+  const [stats, setStats] = useState<{ uploadsWithData: number; flagged: number; wouldFlagAtCurrentThresholds: number } | null>(null);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [isbnText, setIsbnText] = useState(SAMPLE_ISBNS);
+  const [cond, setCond] = useState('Good');
+  const [testing, setTesting] = useState(false);
+  const [rows, setRows] = useState<TestRow[] | null>(null);
+
+  const handle = (e: unknown) => {
+    if ((e as Error).message === 'UNAUTHORIZED') onAuthError();
+    else setErr((e as Error).message);
+  };
+
+  useEffect(() => {
+    api<{ settings: AdminSettings; stats: typeof stats }>('/api/admin/books/settings')
+      .then((d) => {
+        setS(d.settings);
+        setStats(d.stats);
+      })
+      .catch(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const save = async () => {
+    if (!s) return;
+    setSaving(true);
+    setErr('');
+    setMsg('');
+    try {
+      const d = await api<{ settings: AdminSettings }>('/api/admin/books/settings', {
+        method: 'POST',
+        body: {
+          delivery: { fees: s.delivery.fees, free_threshold: s.delivery.freeThreshold },
+          pricing: { max_without_approval: s.pricing.maxWithoutApproval },
+          popular: {
+            enabled: s.pricing.popular.enabled,
+            min_google_ratings: s.pricing.popular.minGoogleRatings,
+            min_want_to_read: s.pricing.popular.minWantToRead,
+          },
+        },
+      });
+      setS(d.settings);
+      onSaved(d.settings.pricing);
+      setMsg('✓ Saved. New prices and fees apply to new uploads and new orders.');
+    } catch (e) {
+      handle(e);
+    }
+    setSaving(false);
+  };
+
+  const runTest = async () => {
+    const isbns = isbnText
+      .split('\n')
+      .map((l) => l.trim().split(/\s+/)[0] ?? '')
+      .filter((x) => /^[0-9Xx-]{10,17}$/.test(x));
+    if (!isbns.length) return setErr('Enter at least one ISBN (one per line).');
+    setTesting(true);
+    setErr('');
+    try {
+      const d = await api<{ results: TestRow[] }>('/api/admin/books/test-isbn', { method: 'POST', body: { isbns, condition: cond } });
+      setRows(d.results);
+    } catch (e) {
+      handle(e);
+    }
+    setTesting(false);
+  };
+
+  const report = rows
+    ? [
+        `Faisal Books — ISBN test report (${new Date().toLocaleString()}) — condition: ${cond}`,
+        `Popularity thresholds now: ${s?.pricing.popular.minGoogleRatings} Google ratings / ${s?.pricing.popular.minWantToRead} OL want-to-read; popularity ${s?.pricing.popular.enabled ? 'ON' : 'OFF'}`,
+        '',
+        ...rows.map((r) =>
+          r.found
+            ? `${r.isbn} | ${r.title}${r.author ? ` — ${r.author}` : ''} | ${r.format ?? 'format ?'} | ${r.publishedDate ?? 'date ?'} | lang ${r.language ?? '?'} | type ${r.kind}\n` +
+              `   Google ratings: ${r.googleRatings ?? '—'} | OL want-to-read: ${r.wantToRead ?? '—'} | list price AED: ${r.listPriceAed ?? '—'}\n` +
+              `   Suggested now: ${r.keepInStore ? 'KEEP IN STORE' : `AED ${r.suggestedNow}`} (${r.reasonNow})\n` +
+              `   Popular at these thresholds: ${r.wouldBePopular ? `YES (${r.popularReason})` : 'no'} → price if popularity ON: ${r.suggestedIfPopularOn ?? 'keep in store'}`
+            : `${r.isbn} | NOT FOUND in Google Books or Open Library`
+        ),
+      ].join('\n')
+    : '';
+
+  if (!s) return <Loader2 className="animate-spin mx-auto text-gray-400" />;
+  const setFee = (em: string, v: string) =>
+    setS({ ...s, delivery: { ...s.delivery, fees: { ...s.delivery.fees, [em]: Number(v.replace(/[^0-9]/g, '')) || 0 } } });
+  const field = 'mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-base font-normal text-black';
+
+  return (
+    <div className="space-y-4">
+      {err && <div className="rounded-lg bg-red-50 border border-red-200 text-red-700 px-4 py-3">{err}</div>}
+      {msg && <div className="rounded-lg bg-green-50 border border-green-200 text-green-800 px-4 py-3">{msg}</div>}
+
+      <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+        <h2 className="font-heading">DELIVERY FEES (AED)</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {UAE_EMIRATES.map((em) => (
+            <label key={em} className="text-xs font-bold text-gray-500">
+              {em}
+              <input value={String(s.delivery.fees[em] ?? '')} onChange={(e) => setFee(em, e.target.value)} inputMode="numeric" className={field} />
+            </label>
+          ))}
+        </div>
+        <label className="text-xs font-bold text-gray-500 block max-w-xs">
+          FREE DELIVERY FROM (books subtotal, AED)
+          <input
+            value={String(s.delivery.freeThreshold)}
+            onChange={(e) => setS({ ...s, delivery: { ...s.delivery, freeThreshold: Number(e.target.value.replace(/[^0-9]/g, '')) || 0 } })}
+            inputMode="numeric"
+            className={field}
+          />
+        </label>
+        <p className="text-xs text-gray-500">Pickup at the Ajman shop is always free.</p>
+      </section>
+
+      <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+        <h2 className="font-heading">PRICING</h2>
+        <label className="text-xs font-bold text-gray-500 block max-w-xs">
+          MAX PRICE WITHOUT ADMIN APPROVAL (AED)
+          <input
+            value={String(s.pricing.maxWithoutApproval)}
+            onChange={(e) => setS({ ...s, pricing: { ...s.pricing, maxWithoutApproval: Number(e.target.value.replace(/[^0-9]/g, '')) || 0 } })}
+            inputMode="numeric"
+            className={field}
+          />
+        </label>
+      </section>
+
+      <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+        <h2 className="font-heading">POPULAR BOOK FLAG</h2>
+        <label className="flex items-center gap-2 font-bold">
+          <input
+            type="checkbox"
+            checked={s.pricing.popular.enabled}
+            onChange={(e) => setS({ ...s, pricing: { ...s.pricing, popular: { ...s.pricing.popular, enabled: e.target.checked } } })}
+            className="w-5 h-5"
+          />
+          Popular flag ON (upload banner, +1 price tier, &quot;Popular pick&quot; badge)
+        </label>
+        <div className="grid grid-cols-2 gap-3 max-w-md">
+          <label className="text-xs font-bold text-gray-500">
+            MIN GOOGLE RATINGS
+            <input
+              value={String(s.pricing.popular.minGoogleRatings)}
+              onChange={(e) => setS({ ...s, pricing: { ...s.pricing, popular: { ...s.pricing.popular, minGoogleRatings: Number(e.target.value.replace(/[^0-9]/g, '')) || 0 } } })}
+              inputMode="numeric"
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-bold text-gray-500">
+            MIN OPEN LIBRARY WANT-TO-READ
+            <input
+              value={String(s.pricing.popular.minWantToRead)}
+              onChange={(e) => setS({ ...s, pricing: { ...s.pricing, popular: { ...s.pricing.popular, minWantToRead: Number(e.target.value.replace(/[^0-9]/g, '')) || 0 } } })}
+              inputMode="numeric"
+              className={field}
+            />
+          </label>
+        </div>
+        {stats && (
+          <p className="text-sm text-gray-600">
+            Last {stats.uploadsWithData} uploads with lookup data: <b>{stats.flagged}</b> flagged Popular · <b>{stats.wouldFlagAtCurrentThresholds}</b> would be at the saved thresholds.
+          </p>
+        )}
+      </section>
+
+      <button onClick={save} disabled={saving} className="w-full py-3 rounded-lg bg-black text-yellow font-heading disabled:opacity-40">
+        {saving ? 'SAVING…' : 'SAVE SETTINGS'}
+      </button>
+
+      <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+        <h2 className="font-heading">TEST AN ISBN</h2>
+        <p className="text-xs text-gray-500">Runs the real lookup + price rules. Saves nothing. One ISBN per line; text after the ISBN is ignored.</p>
+        <textarea value={isbnText} onChange={(e) => setIsbnText(e.target.value)} rows={10} className="w-full px-3 py-2 rounded-lg border border-gray-300 font-mono text-sm" />
+        <div className="flex flex-wrap gap-2 items-center">
+          <select value={cond} onChange={(e) => setCond(e.target.value)} className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-base">
+            {BOOK_GRADES.map((g) => (
+              <option key={g} value={g}>Price as: {bookGradeLabel(g)}</option>
+            ))}
+          </select>
+          <button onClick={runTest} disabled={testing} className="px-4 py-2 rounded-lg bg-black text-yellow font-bold disabled:opacity-40">
+            {testing ? 'Looking up…' : 'Run test'}
+          </button>
+          {rows && (
+            <button onClick={() => navigator.clipboard?.writeText(report)} className="px-4 py-2 rounded-lg border border-gray-300 font-bold">
+              Copy report
+            </button>
+          )}
+        </div>
+        {rows && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-gray-500 border-b">
+                  <th className="py-2 pr-2">Book</th>
+                  <th className="pr-2">Google ratings</th>
+                  <th className="pr-2">OL want-to-read</th>
+                  <th className="pr-2">Suggested now</th>
+                  <th className="pr-2">Popular?</th>
+                  <th>If popularity ON</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.isbn} className="border-b align-top">
+                    <td className="py-2 pr-2">
+                      {r.found ? (
+                        <>
+                          <b>{r.title}</b>
+                          <br />
+                          <span className="text-gray-500">
+                            {r.isbn} · {r.format ?? 'format ?'} · {r.publishedDate ?? 'date ?'} · {r.language ?? '?'} · {r.kind}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-red-700">{r.isbn} — not found</span>
+                      )}
+                    </td>
+                    <td className="pr-2">{r.googleRatings ?? '—'}</td>
+                    <td className="pr-2">{r.wantToRead ?? '—'}</td>
+                    <td className="pr-2">{r.found ? (r.keepInStore ? <b className="text-red-700">Keep in store</b> : <b>AED {r.suggestedNow}</b>) : ''}<br /><span className="text-gray-500">{r.reasonNow}</span></td>
+                    <td className="pr-2">{r.wouldBePopular ? `⭐ ${r.popularReason}` : r.found ? 'no' : ''}</td>
+                    <td>{r.found ? (r.suggestedIfPopularOn ? `AED ${r.suggestedIfPopularOn}` : 'Keep in store') : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

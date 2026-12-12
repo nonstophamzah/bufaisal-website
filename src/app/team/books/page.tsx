@@ -13,10 +13,30 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import imageCompression from 'browser-image-compression';
 import { BookOpen, Camera, Check, Loader2, LogOut, X } from 'lucide-react';
-import { BOOK_GRADES, BOOK_PRICE_TIERS, cleanShelfLocation, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/books';
+import { BOOK_GRADES, BOOK_PRICE_TIERS, bookGradeLabel, cleanShelfLocation, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/books';
+import {
+  DEFAULT_PRICING_SETTINGS,
+  normalizeFormat,
+  priceNeedsApproval,
+  suggestBookPrice,
+  type PricingSettings,
+} from '@/lib/book-pricing';
+
+/** Pricing facts returned by /api/team/books/isbn. */
+interface LookupFacts {
+  format: string | null;
+  lookupCategories: string[];
+  title: string | null;
+  publishedDate: string | null;
+  pageCount: number | null;
+  language: string | null;
+  listPriceAed: number | null;
+  googleRatings: number | null;
+  wantToRead: number | null;
+}
 
 const SHELF_KEY = 'bufaisal_books_last_shelf';
 const SHOP_TOKEN_KEY = 'bufaisal_shop_token';
@@ -69,6 +89,14 @@ export default function TeamBooksPage() {
   const [isbnSource, setIsbnSource] = useState<'' | 'scanned' | 'ai' | 'typed'>('');
   const [grade, setGrade] = useState<BookGrade | ''>('');
   const [price, setPrice] = useState('');
+  // Suggested price (launch spec §3): lookup facts + settings from the ISBN
+  // preview; the same suggestBookPrice() the AI job and admin use.
+  const [facts, setFacts] = useState<LookupFacts | null>(null);
+  const [pricing, setPricing] = useState<PricingSettings>(DEFAULT_PRICING_SETTINGS);
+  const [format, setFormat] = useState<'' | 'Paperback' | 'Hardcover'>('');
+  const [listPrice, setListPrice] = useState('');
+  const [priceTouched, setPriceTouched] = useState(false);
+  const [keepOverride, setKeepOverride] = useState(false);
   const [note, setNote] = useState('');
   // Shelf/box stays filled between books — a worker uploads a whole shelf
   // in a row. Remembered on this phone.
@@ -178,8 +206,11 @@ export default function TeamBooksPage() {
         setIsbn((cur) => (input.photo_url && cur ? cur : data.isbn));
         if (input.photo_url) setIsbnSource((cur) => (cur === 'typed' ? cur : 'ai'));
         setBookPreview({ title: data.title, author: data.author, found: !!data.title });
+        setFacts(data.facts ?? null);
+        if (data.pricing) setPricing(data.pricing);
       } else if (input.isbn) {
         setBookPreview({ title: null, author: null, found: false });
+        setFacts(null);
       }
     } catch {
       /* preview is a convenience — the background job still reads the ISBN */
@@ -193,6 +224,7 @@ export default function TeamBooksPage() {
     const n = normalizeIsbn(isbn);
     if (!isValidIsbn(n)) {
       setBookPreview(null);
+      setFacts(null);
       return;
     }
     const tmr = setTimeout(() => previewIsbn({ isbn: n }), 400);
@@ -259,6 +291,33 @@ export default function TeamBooksPage() {
     setUploading((u) => ({ ...u, [slot]: false }));
   };
 
+  const listNum = Number(listPrice);
+  const listValid = listPrice.trim() !== '' && Number.isInteger(listNum) && listNum > 0;
+  const lookupFormat = normalizeFormat(facts?.format);
+  const suggestion = useMemo(() => {
+    if (!grade) return null;
+    const f = {
+      condition: grade,
+      format: lookupFormat ?? (format || null),
+      categories: [] as string[],
+      lookupCategories: facts?.lookupCategories ?? [],
+      title: facts?.title ?? bookPreview?.title ?? null,
+      publishedDate: facts?.publishedDate ?? null,
+      pageCount: facts?.pageCount ?? null,
+      language: facts?.language ?? null,
+      listPriceAed: listValid ? listNum : facts?.listPriceAed ?? null,
+      googleRatings: facts?.googleRatings ?? null,
+      wantToRead: facts?.wantToRead ?? null,
+    };
+    const sug = suggestBookPrice(f, pricing);
+    return { ...sug, facts: f };
+  }, [grade, lookupFormat, format, facts, bookPreview, listValid, listNum, pricing]);
+
+  // Pre-select the suggestion until the worker picks a price themselves.
+  useEffect(() => {
+    if (!priceTouched && suggestion?.price) setPrice(String(suggestion.price));
+  }, [suggestion?.price, priceTouched]);
+
   const priceNum = Number(price);
   const priceValid = price.trim() !== '' && Number.isInteger(priceNum) && priceNum >= 1;
   const isbnNorm = normalizeIsbn(isbn);
@@ -266,7 +325,10 @@ export default function TeamBooksPage() {
   const anyUploading = uploading.back || uploading.front || uploading.extra;
   const shelfClean = cleanShelfLocation(shelf);
   const canSubmit =
-    !!shelfClean && !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !anyUploading && !submitting;
+    !!shelfClean &&
+    !(suggestion?.keepInStore && !keepOverride) &&
+    !(grade === 'New' && !listValid) &&
+    !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !anyUploading && !submitting;
 
   const resetForm = () => {
     setPhotos({ back: '', front: '', extra: '' });
@@ -279,6 +341,11 @@ export default function TeamBooksPage() {
     setIsbnSource('');
     setGrade('');
     setPrice('');
+    setFacts(null);
+    setFormat('');
+    setListPrice('');
+    setPriceTouched(false);
+    setKeepOverride(false);
     setNote('');
   };
 
@@ -301,6 +368,9 @@ export default function TeamBooksPage() {
             worker_isbn: isbnNorm || null,
             worker_condition_grade: grade,
             worker_price_aed: priceNum,
+            worker_list_price_aed: listValid ? listNum : null,
+            worker_format: lookupFormat ? null : format || null,
+            keep_in_store_override: !!suggestion?.keepInStore && keepOverride,
             worker_note: note,
             shelf_location: shelfClean,
             worker_photo_front_url: photos.front,
@@ -521,14 +591,14 @@ export default function TeamBooksPage() {
           <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">
             Condition <span className="text-red-500">*</span>
           </p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {BOOK_GRADES.map((g) => (
               <button
                 key={g}
                 onClick={() => setGrade(g)}
                 className={`py-3 rounded-lg font-bold border-2 ${grade === g ? 'bg-yellow border-yellow text-black' : 'border-gray-200 text-gray-700'}`}
               >
-                {g}
+                {bookGradeLabel(g)}
               </button>
             ))}
           </div>
@@ -551,6 +621,62 @@ export default function TeamBooksPage() {
           <p className="text-xs text-gray-500 mt-1">Where you are putting this book. It stays filled for the next book.</p>
         </div>
 
+        {/* Format — only when the lookup doesn't know it */}
+        {!lookupFormat && (
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">Cover</p>
+            <div className="grid grid-cols-2 gap-2">
+              {(['Paperback', 'Hardcover'] as const).map((fm) => (
+                <button
+                  key={fm}
+                  onClick={() => setFormat(format === fm ? '' : fm)}
+                  className={`py-3 rounded-lg font-bold border-2 ${format === fm ? 'bg-yellow border-yellow text-black' : 'border-gray-200 text-gray-700'}`}
+                >
+                  {fm}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Sticker / new price — required for New / sealed */}
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">
+            Price on sticker / new price (AED){' '}
+            {grade === 'New' ? <span className="text-red-500">*</span> : <span className="text-gray-400">(optional)</span>}
+          </p>
+          <input
+            value={listPrice}
+            onChange={(e) => setListPrice(e.target.value.replace(/[^0-9]/g, ''))}
+            inputMode="numeric"
+            placeholder="e.g. 70"
+            className="w-full px-4 py-3 rounded-lg border border-gray-300 text-base"
+          />
+        </div>
+
+        {/* Popular banner (only once popularity is switched on in admin) */}
+        {suggestion?.popular && (
+          <div className="rounded-xl bg-yellow border-2 border-black p-4 text-center">
+            <p className="font-heading text-xl">⭐ POPULAR BOOK</p>
+            <p className="font-bold">Put it on the Popular shelf</p>
+            {suggestion.popularReason && <p className="text-xs mt-1">{suggestion.popularReason}</p>}
+          </div>
+        )}
+
+        {/* Keep in store */}
+        {suggestion?.keepInStore && (
+          <div className={`rounded-xl border-2 p-4 ${keepOverride ? 'border-gray-300 bg-gray-50' : 'border-red-500 bg-red-50'}`}>
+            <p className="font-heading text-lg text-red-700">KEEP IN STORE</p>
+            <p className="text-sm text-red-700">{suggestion.reason.replace(/^Keep in store: /, '')} — sell it in the shop, not online.</p>
+            <button
+              onClick={() => setKeepOverride((v) => !v)}
+              className={`mt-3 w-full py-3 rounded-lg font-bold border-2 ${keepOverride ? 'bg-black text-yellow border-black' : 'border-red-400 text-red-700'}`}
+            >
+              {keepOverride ? '✓ Listing online anyway' : 'List online anyway'}
+            </button>
+          </div>
+        )}
+
         {/* 4. Price */}
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">
@@ -560,7 +686,10 @@ export default function TeamBooksPage() {
             {BOOK_PRICE_TIERS.map((t) => (
               <button
                 key={t}
-                onClick={() => setPrice(String(t))}
+                onClick={() => {
+                  setPrice(String(t));
+                  setPriceTouched(true);
+                }}
                 className={`py-3 rounded-lg font-bold border-2 ${price === String(t) ? 'bg-yellow border-yellow text-black' : 'border-gray-200 text-gray-700'}`}
               >
                 {t}
@@ -569,11 +698,30 @@ export default function TeamBooksPage() {
           </div>
           <input
             value={price}
-            onChange={(e) => setPrice(e.target.value.replace(/[^0-9]/g, ''))}
+            onChange={(e) => {
+              setPrice(e.target.value.replace(/[^0-9]/g, ''));
+              setPriceTouched(true);
+            }}
             inputMode="numeric"
             placeholder="Other price (rare / special books)"
             className="w-full px-4 py-3 rounded-lg border border-gray-300"
           />
+          {suggestion && !suggestion.keepInStore && (
+            <p className="text-xs text-gray-600 mt-2">
+              💡 Suggested {suggestion.reason}
+              {priceTouched && suggestion.price !== priceNum && (
+                <button onClick={() => { setPrice(String(suggestion.price)); setPriceTouched(false); }} className="ml-2 underline font-bold">
+                  Use AED {suggestion.price}
+                </button>
+              )}
+            </p>
+          )}
+          {suggestion && priceValid && priceNeedsApproval(priceNum, { ...suggestion.facts, kind: suggestion.kind }, pricing).length > 0 && (
+            <p className="text-xs font-bold text-orange-700 mt-1">
+              ⚠ {priceNeedsApproval(priceNum, { ...suggestion.facts, kind: suggestion.kind }, pricing).join(' · ')} — admin must approve this price.
+            </p>
+          )}
+          {grade === 'New' && !listValid && <p className="text-xs text-red-600 mt-1">Enter the sticker / new price above for a New / sealed book.</p>}
         </div>
 
         {/* 5. Note */}

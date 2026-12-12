@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef, useTransition } from 'react';
+import { useState, useCallback, useEffect, useRef, useTransition, type ReactNode } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Search, X, ChevronDown, ChevronRight } from 'lucide-react';
@@ -123,11 +123,14 @@ export default function ShopClient({
   initialCategory,
   initialHasMore,
   basePath = '/shop',
+  topBanner,
 }: {
   initialItems: ShopItem[];
   initialCategory: string;
   initialHasMore?: boolean;
   basePath?: '/' | '/shop';
+  /** Optional strip above the feed (homepage books banner). /shop passes nothing. */
+  topBanner?: ReactNode;
 }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -400,6 +403,7 @@ export default function ShopClient({
   return (
     <div className="pt-24 pb-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {topBanner}
         {/* Breadcrumbs — hidden on /, visible on /shop and /shop?category=… */}
         {!isHome && (
           <nav

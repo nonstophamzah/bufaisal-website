@@ -98,6 +98,14 @@ export async function POST(request: NextRequest) {
   const isbnRaw = normalizeIsbn(typeof b.worker_isbn === 'string' ? b.worker_isbn : '');
   const isbn = isValidIsbn(isbnRaw) ? isbnRaw : null;
 
+  // "Price on sticker / new price" — required for New / sealed.
+  const listRaw = Number(b.worker_list_price_aed);
+  const listPrice = Number.isInteger(listRaw) && listRaw > 0 && listRaw <= 100000 ? listRaw : null;
+  if (grade === 'New' && !listPrice) {
+    return NextResponse.json({ error: 'Enter the price on the sticker for a New / sealed book' }, { status: 400 });
+  }
+  const format = b.worker_format === 'Paperback' || b.worker_format === 'Hardcover' ? b.worker_format : null;
+
   const shelf = cleanShelfLocation(b.shelf_location);
   if (!shelf) return NextResponse.json({ error: 'Enter the shelf or box number' }, { status: 400 });
 
@@ -114,6 +122,9 @@ export async function POST(request: NextRequest) {
       worker_price_aed: price,
       worker_note: note,
       shelf_location: shelf,
+      worker_list_price_aed: listPrice,
+      worker_format: format,
+      keep_in_store_override: b.keep_in_store_override === true,
       worker_photo_front_url: b.worker_photo_front_url,
       worker_photo_back_url: b.worker_photo_back_url,
       worker_photo_3_url: photo3,

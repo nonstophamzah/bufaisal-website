@@ -21,6 +21,13 @@ export interface BookLookupResult {
   categories: string[];
   coverUrl: string | null;
   raw: unknown;
+  /** Popularity + pricing extras (launch spec). Null = unknown. */
+  googleRatings: number | null;
+  wantToRead: number | null;
+  /** Raw format text, e.g. "Paperback", "Mass Market Paperback". */
+  format: string | null;
+  /** New/list price in AED — only when the source quotes AED. */
+  listPriceAed: number | null;
 }
 
 const TIMEOUT_MS = 8000;
@@ -78,6 +85,10 @@ async function lookupGoogle(isbn: string): Promise<BookLookupResult | null> {
   const isbn13 = ids.find((i) => i.type === 'ISBN_13')?.identifier ?? (isbn.length === 13 ? isbn : isbn10to13(isbn));
   const isbn10 = ids.find((i) => i.type === 'ISBN_10')?.identifier ?? (isbn.length === 10 ? isbn : null);
   const thumb = str(vol.imageLinks?.thumbnail) ?? str(vol.imageLinks?.smallThumbnail);
+  const sale = item?.saleInfo;
+  const priceObj = sale?.listPrice ?? sale?.retailPrice;
+  const listPriceAed =
+    priceObj?.currencyCode === 'AED' && typeof priceObj.amount === 'number' && priceObj.amount > 0 ? priceObj.amount : null;
 
   return {
     source: 'google_books',
@@ -94,6 +105,10 @@ async function lookupGoogle(isbn: string): Promise<BookLookupResult | null> {
     categories: Array.isArray(vol.categories) ? vol.categories.filter((c: unknown) => typeof c === 'string') : [],
     coverUrl: thumb ? thumb.replace(/^http:/, 'https:') : null,
     raw: item,
+    googleRatings: typeof vol.ratingsCount === 'number' ? vol.ratingsCount : null,
+    wantToRead: null,
+    format: null,
+    listPriceAed,
   };
 }
 
@@ -134,12 +149,47 @@ async function lookupOpenLibrary(isbn: string): Promise<BookLookupResult | null>
     categories: Array.isArray(b.subjects) ? b.subjects.slice(0, 8).map((s: any) => s?.name).filter(Boolean) : [],
     coverUrl: str(b.cover?.large) ?? str(b.cover?.medium),
     raw: b,
+    googleRatings: null,
+    wantToRead: null,
+    format: null,
+    listPriceAed: null,
   };
 }
-/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/**
+ * Open Library edition + work shelf counts: physical format and the
+ * "want to read" count (popularity signal). Best-effort, never throws.
+ */
+export async function lookupOpenLibraryExtras(isbn: string): Promise<{ format: string | null; wantToRead: number | null; pageCount: number | null; publishDate: string | null }> {
+  const ed = (await getJson(`https://openlibrary.org/isbn/${isbn}.json`)) as any;
+  const format = str(ed?.physical_format);
+  const pageCount = typeof ed?.number_of_pages === 'number' ? ed.number_of_pages : null;
+  const publishDate = str(ed?.publish_date);
+  const workKey = str(ed?.works?.[0]?.key);
+  let wantToRead: number | null = null;
+  if (workKey) {
+    const shelves = (await getJson(`https://openlibrary.org${workKey}/bookshelves.json`)) as any;
+    const n = shelves?.counts?.want_to_read;
+    if (typeof n === 'number') wantToRead = n;
+  }
+  return { format, wantToRead, pageCount, publishDate };
+}
 
 export async function lookupIsbn(rawIsbn: string | null | undefined): Promise<BookLookupResult | null> {
   const isbn = normalizeIsbn(rawIsbn);
   if (!isbn) return null;
-  return (await lookupGoogle(isbn)) ?? (await lookupOpenLibrary(isbn));
+  const [google, extras] = await Promise.all([
+    lookupGoogle(isbn),
+    lookupOpenLibraryExtras(isbn).catch(() => null),
+  ]);
+  const base = google ?? (await lookupOpenLibrary(isbn));
+  if (!base) return null;
+  return {
+    ...base,
+    wantToRead: extras?.wantToRead ?? base.wantToRead,
+    format: extras?.format ?? base.format,
+    pageCount: base.pageCount ?? extras?.pageCount ?? null,
+    publishedDate: base.publishedDate ?? extras?.publishDate ?? null,
+  };
 }
+/* eslint-enable @typescript-eslint/no-explicit-any */

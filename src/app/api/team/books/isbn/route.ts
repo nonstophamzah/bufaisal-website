@@ -12,6 +12,7 @@ import { verifyOrigin } from '@/lib/verify-origin';
 import { verifyShopSessionToken } from '@/lib/shop-session';
 import { readIsbnFromPhoto } from '@/lib/book-generate';
 import { lookupIsbn } from '@/lib/book-lookup';
+import { getBookSettings } from '@/lib/books-server';
 import { isValidIsbn, normalizeIsbn } from '@/lib/books';
 
 export const dynamic = 'force-dynamic';
@@ -43,10 +44,26 @@ export async function POST(request: NextRequest) {
   }
   if (!isbn) return NextResponse.json({ isbn: null });
 
-  const found = await lookupIsbn(isbn);
+  const [found, settings] = await Promise.all([lookupIsbn(isbn), getBookSettings()]);
   return NextResponse.json({
     isbn,
     title: found?.title ?? null,
     author: found?.authors?.join(', ') || null,
+    // Pricing facts — the phone runs suggestBookPrice() on these as the
+    // worker changes condition / format / sticker price.
+    facts: found
+      ? {
+          format: found.format,
+          lookupCategories: found.categories,
+          title: found.title,
+          publishedDate: found.publishedDate,
+          pageCount: found.pageCount,
+          language: found.language,
+          listPriceAed: found.listPriceAed,
+          googleRatings: found.googleRatings,
+          wantToRead: found.wantToRead,
+        }
+      : null,
+    pricing: settings.pricing,
   });
 }

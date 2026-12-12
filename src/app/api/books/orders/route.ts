@@ -7,7 +7,8 @@
 // cancels the order, or the hold expires.
 
 import { NextRequest, NextResponse } from 'next/server';
-import { booksDb } from '@/lib/books-server';
+import { booksDb, getBookSettings } from '@/lib/books-server';
+import { deliveryFee } from '@/lib/book-pricing';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyOrigin } from '@/lib/verify-origin';
 import { BOOK_HOLD_HOURS, UAE_EMIRATES, normalizeUaeMobile } from '@/lib/books';
@@ -66,12 +67,35 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Could not save the order. Please try again.' }, { status: 500 });
   }
 
-  const r = data as { ok: boolean; error?: string; unavailable?: string[]; order_no?: string; hold_expires_at?: string; subtotal?: number };
+  const r = data as {
+    ok: boolean;
+    error?: string;
+    unavailable?: string[];
+    order_id?: string;
+    order_no?: string;
+    hold_expires_at?: string;
+    subtotal?: number;
+  };
   if (!r.ok) {
     return NextResponse.json(
       { error: 'Some books were just taken by another customer.', unavailable: r.unavailable ?? [] },
       { status: 409 }
     );
+  }
+
+  // Delivery fee — computed HERE from admin settings (never trusted from the
+  // browser) on the subtotal the database just locked in. Written onto the
+  // new order row; create_book_order() itself is unchanged (migration 029).
+  const subtotal = Number(r.subtotal ?? 0);
+  const settings = await getBookSettings();
+  const fee = deliveryFee(method, emirate, subtotal, settings.delivery);
+  const total = fee === null ? null : subtotal + fee;
+  if (r.order_id) {
+    const { error: feeErr } = await booksDb()
+      .from('book_orders')
+      .update({ delivery_fee_aed: fee, total_aed: total })
+      .eq('id', r.order_id);
+    if (feeErr) console.error('[books/orders] fee write failed:', feeErr.message);
   }
 
   // Shelf/box codes go into the WhatsApp draft so staff can find each copy.
@@ -85,6 +109,8 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({
     success: true,
     locations,
+    delivery_fee: fee,
+    total,
     order_no: r.order_no,
     hold_expires_at: r.hold_expires_at,
     subtotal: r.subtotal,

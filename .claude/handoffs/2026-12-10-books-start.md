@@ -74,3 +74,39 @@ Hamzah's live testing found these. Causes and fixes:
    - Added to the WhatsApp order message as `📍B3` after each `#code`. The order API reads it server-side after reserving; it is never on public pages.
 
 Deploy order: migration 028 first, then push. Code inserts and selects `shelf_location`.
+
+## Launch build (2026-12-12, branch feat/books-launch) — Yousuf/Hamzah launch spec
+
+Hamzah's conditions:
+- Deploy straight to live.
+- DB backup before any migration (029 step 0 creates `backup_20261212_*` copies).
+- Additive-only DB changes.
+- The "Test an ISBN" report comes before the Popular flag goes live.
+- Live test orders: Ajman / Dubai / 200+.
+- Furniture regression check, plus rollback steps.
+
+Changes:
+- **Migration 029** (additive): `New` grade (CHECK widened); pricing/popularity columns on `book_items`; `delivery_fee_aed` + `total_aed` on `book_orders`; `book_settings` table (RLS on, no policies) seeded with fees, max-without-approval 40, and popular `{enabled:false, 1000, 500}`.
+- **`src/lib/book-pricing.ts`** (pure; used by upload, AI job, admin and the test tool):
+  - Rule order: keep-in-store → base tier → popular +1 → caps.
+  - `priceNeedsApproval` (Approve all skips these), `deliveryFee`, `factsFromBookRow`.
+- **Lookup** adds Google `ratingsCount`, Open Library want-to-read (`/works/<id>/bookshelves.json`), OL `physical_format`, and the AED list price (Google only, rarely present; the sticker field carries the 50% rule).
+- **Upload:**
+  - "New / sealed" condition.
+  - Sticker price field, required for New.
+  - Paperback/Hardcover toggle when the lookup has no format.
+  - Suggested price pre-selected, with a one-line reason.
+  - Red "Keep in store" box with an override button.
+  - Popular banner, shown only when popularity is ON.
+- **Admin:**
+  - "Settings & test" tab: fees, threshold, max price, popularity switch + thresholds + flag log, and the Test-an-ISBN tool with the 10-book sample + "Copy report".
+  - Pending card: suggestion/reason, keep-in-store, needs-approval warnings, Popular badge + raw numbers + toggle (`set_popular`).
+  - Orders: fee + total.
+- **Cart:**
+  - Per-emirate fee (Al Ain added to `UAE_EMIRATES`), free from 200, pickup free.
+  - "Add AED X more for free delivery" nudge and a total.
+  - The order API recomputes the fee server-side and writes it to the order.
+  - The WhatsApp message shows fee + total.
+- **Public:** "⭐ Popular pick" badge (card + page) from `published_popular`; New → `NewCondition` in JSON-LD.
+- **Main site** (approved exception): "Books" nav link in `Navbar.tsx`; `BooksBanner` on the homepage through a new optional `topBanner` prop on `ShopClient` (/shop passes nothing → unchanged).
+- **Not done (Hamzah said wait):** the "All" count on /books sums the category counts, so it double-counts multi-category books.

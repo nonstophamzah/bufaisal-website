@@ -80,7 +80,7 @@ describe('cart WhatsApp message', () => {
     { id: 'b', slug: 'the-alchemist-paulo-coelho-ffee00', title: 'The Alchemist', author: null, price: 10, condition: 'Fair', photo: null },
   ];
 
-  it('lists every book, subtotal, delivery area — and no delivery fee', () => {
+  it('lists every book, subtotal, delivery area — no fee line unless the API supplied one', () => {
     const url = buildCartWhatsAppUrl(items, { name: 'Sara', method: 'delivery', emirate: 'Dubai', area: 'Al Nahda' }, 'IG-AD');
     const text = new URL(url).searchParams.get('text') ?? '';
     expect(text.split('\n')[0]).toBe('📚 BOOK ORDER');

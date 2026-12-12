@@ -12,6 +12,7 @@ import {
   BOOKS_WHATSAPP_NUMBER,
   BOOK_CATEGORIES,
   BOOK_GRADES,
+  bookGradeLabel,
   BOOK_LANGUAGE_FILTERS,
   BOOK_ORDER_MARKER,
   BOOK_PRICE_FILTERS,
@@ -214,7 +215,7 @@ export default function BooksClient({ books, total, page, filters, counts, shelv
               <div className="flex flex-wrap gap-2">
                 {BOOK_GRADES.map((g) => (
                   <Chip key={g} active={filters.cond === g} onClick={() => go({ cond: filters.cond === g ? null : g })}>
-                    {g}
+                    {bookGradeLabel(g)}
                   </Chip>
                 ))}
               </div>

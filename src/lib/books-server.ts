@@ -2,6 +2,12 @@
 
 import { waitUntil } from '@vercel/functions';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import {
+  DEFAULT_DELIVERY_SETTINGS,
+  DEFAULT_PRICING_SETTINGS,
+  type DeliverySettings,
+  type PricingSettings,
+} from '@/lib/book-pricing';
 
 // Every books read/write goes through these NO-STORE clients.
 // Next's data cache otherwise serves stale PostgREST responses from server
@@ -102,5 +108,52 @@ export async function releaseExpiredBookHolds(): Promise<void> {
     if (error) console.error('[books] release holds failed:', error.message);
   } catch (err) {
     console.error('[books] release holds threw:', err);
+  }
+}
+
+// ── Admin-editable settings (book_settings, migration 029) ──
+
+
+export interface BookSettings {
+  delivery: DeliverySettings;
+  pricing: PricingSettings;
+}
+
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback);
+
+/** Parse raw rows → settings, filling every gap with the launch defaults. */
+export function parseBookSettings(rows: Array<{ key: string; value: unknown }>): BookSettings {
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const get = (k: string): any => rows.find((r) => r.key === k)?.value ?? {};
+  const d = get('delivery');
+  const p = get('pricing');
+  const pop = get('popular');
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+  const fees: Record<string, number> = { ...DEFAULT_DELIVERY_SETTINGS.fees };
+  if (d.fees && typeof d.fees === 'object') {
+    for (const [k, v] of Object.entries(d.fees)) if (typeof v === 'number' && v >= 0) fees[k] = v;
+  }
+  return {
+    delivery: { fees, freeThreshold: num(d.free_threshold, DEFAULT_DELIVERY_SETTINGS.freeThreshold) },
+    pricing: {
+      maxWithoutApproval: num(p.max_without_approval, DEFAULT_PRICING_SETTINGS.maxWithoutApproval),
+      popular: {
+        enabled: pop.enabled === true,
+        minGoogleRatings: num(pop.min_google_ratings, DEFAULT_PRICING_SETTINGS.popular.minGoogleRatings),
+        minWantToRead: num(pop.min_want_to_read, DEFAULT_PRICING_SETTINGS.popular.minWantToRead),
+      },
+    },
+  };
+}
+
+/** Current settings. Falls back to the launch defaults if the table is missing or unreadable. */
+export async function getBookSettings(): Promise<BookSettings> {
+  try {
+    const { data, error } = await booksDb().from('book_settings').select('key, value');
+    if (error) throw error;
+    return parseBookSettings(data ?? []);
+  } catch (err) {
+    console.error('[books] settings read failed, using defaults:', err);
+    return parseBookSettings([]);
   }
 }

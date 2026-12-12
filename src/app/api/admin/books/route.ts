@@ -31,7 +31,8 @@ import {
   type BookGrade,
   cleanShelfLocation,
 } from '@/lib/books';
-import { kickoffBookGeneration, releaseExpiredBookHolds, writeBookAudit } from '@/lib/books-server';
+import { getBookSettings, kickoffBookGeneration, releaseExpiredBookHolds, writeBookAudit } from '@/lib/books-server';
+import { detectKind, factsFromBookRow, priceNeedsApproval } from '@/lib/book-pricing';
 
 export const dynamic = 'force-dynamic';
 // Background lookup + AI runs inside this function via waitUntil().
@@ -101,6 +102,7 @@ interface Edits {
   price_aed?: number | null;
   condition_grade?: string | null;
   shelf_location?: string | null;
+  popular?: boolean | null;
 }
 
 function cleanEdits(e: Edits | undefined): Record<string, unknown> | { error: string } {
@@ -127,6 +129,7 @@ function cleanEdits(e: Edits | undefined): Record<string, unknown> | { error: st
     }
     out.admin_price_aed = e.price_aed;
   }
+  if ('popular' in e) out.admin_popular = typeof e.popular === 'boolean' ? e.popular : null;
   if ('shelf_location' in e) out.shelf_location = cleanShelfLocation(e.shelf_location);
   if ('condition_grade' in e) {
     if (e.condition_grade && !BOOK_GRADES.includes(e.condition_grade as BookGrade)) return { error: 'Bad condition' };
@@ -187,6 +190,7 @@ function buildPublish(row: any, adminName: string): Record<string, unknown> | { 
     published_cover_url: row.worker_photo_front_url,
     published_price_aed: price,
     published_condition_grade: grade,
+    published_popular: row.admin_popular ?? row.popular ?? false,
     published_at: row.published_at ?? new Date().toISOString(),
     admin_approved_by: adminName,
     admin_approved_at: new Date().toISOString(),
@@ -265,6 +269,13 @@ export async function POST(request: NextRequest) {
       };
       auditAction = 'sold';
       break;
+    case 'set_popular':
+      // Admin on/off switch for the Popular flag. Live books update at once.
+      if (!('admin_popular' in edits)) return json({ error: 'Missing popular value' }, 400);
+      update = { admin_popular: edits.admin_popular };
+      if (row.status === 'published' || row.status === 'held') update.published_popular = edits.admin_popular ?? row.popular ?? false;
+      auditAction = 'admin_popular_changed';
+      break;
     case 'set_location':
       // Any status — a copy can be moved to another shelf at any time.
       if (!('shelf_location' in edits)) return json({ error: 'Type the shelf or box number' }, 400);
@@ -316,11 +327,18 @@ async function approveAll(admin: string) {
   const { data: rows, error } = await client.from('book_items').select('*').eq('status', 'pending').limit(500);
   if (error) return json({ error: error.message }, 500);
 
+  const settings = await getBookSettings();
   let approved = 0;
   let skipped = 0;
   for (const row of rows ?? []) {
     const flags: string[] = row.ai_flags ?? [];
-    if (flags.length > 0) {
+    // Launch spec: anything needing an admin's eye stays for one-by-one
+    // review — AI flags, keep-in-store, or a price over a cap (> AED 40,
+    // children's > 15, > 50% of new price).
+    const facts = factsFromBookRow(row);
+    const price = row.admin_price_aed ?? row.worker_price_aed;
+    const overCap = priceNeedsApproval(price, { ...facts, kind: detectKind(facts) }, settings.pricing).length > 0;
+    if (flags.length > 0 || row.keep_in_store || overCap) {
       skipped++;
       continue;
     }

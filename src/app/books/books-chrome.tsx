@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { BookOpen, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useLang } from '@/lib/lang';
 import { useBookCart } from '@/lib/book-cart';
-import { bookPhotoUrl } from '@/lib/books';
+import { bookGradeLabel, bookPhotoUrl } from '@/lib/books';
 
 /** Height of the books bar under the navbar. */
 const BAR_H = 44;
@@ -98,7 +98,7 @@ export function CartDrawer() {
                   <Link href={`/books/${b.slug}`} onClick={() => setDrawerOpen(false)} className="font-bold line-clamp-2">
                     {b.title}
                   </Link>
-                  <p className="text-gray-500 text-xs">{b.condition}</p>
+                  <p className="text-gray-500 text-xs">{bookGradeLabel(b.condition)}</p>
                   {gone ? (
                     <p className="text-red-600 text-xs font-bold">{t('No longer available', 'لم يعد متوفراً')}</p>
                   ) : (

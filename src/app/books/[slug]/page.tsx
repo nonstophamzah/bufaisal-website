@@ -186,7 +186,7 @@ export default async function BookPage({ params }: Props) {
       price: book.published_price_aed,
       priceCurrency: 'AED',
       availability: 'https://schema.org/InStock',
-      itemCondition: 'https://schema.org/UsedCondition',
+      itemCondition: book.published_condition_grade === 'New' ? 'https://schema.org/NewCondition' : 'https://schema.org/UsedCondition',
       seller: { '@type': 'Organization', name: 'Bufaisal', legalName: 'Bu Faisal General Trading LLC' },
     },
   };

@@ -12,7 +12,8 @@ import {
   buildBookListingPrompt,
 } from '@/lib/book-prompt';
 import { bookPhotoUrl, cleanBookCategories, isValidIsbn, normalizeIsbn } from '@/lib/books';
-import { writeBookAudit } from '@/lib/books-server';
+import { getBookSettings, writeBookAudit } from '@/lib/books-server';
+import { factsFromBookRow, suggestBookPrice } from '@/lib/book-pricing';
 
 export interface GenerateResult {
   status: number;
@@ -161,6 +162,10 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
     lookup_categories: lookup?.categories ?? null,
     lookup_cover_url: lookup?.coverUrl ?? null,
     lookup_raw: (lookup?.raw as object) ?? null,
+    lookup_format: lookup?.format ?? null,
+    lookup_list_price_aed: lookup?.listPriceAed ?? null,
+    lookup_ratings_count: lookup?.googleRatings ?? null,
+    lookup_want_to_read: lookup?.wantToRead ?? null,
   };
 
   // 3. AI listing (max 2 attempts).
@@ -240,6 +245,22 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
   } else {
     update.ai_flags = Array.from(new Set([...flags, 'ai_failed']));
     update.ai_confidence = 0;
+  }
+
+  // Suggested price + popularity, now that the AI categories are known.
+  // Same pure function the upload screen ran (book-pricing.ts).
+  try {
+    const settings = await getBookSettings();
+    const sug = suggestBookPrice(factsFromBookRow({ ...book, ...update }), settings.pricing);
+    Object.assign(update, {
+      suggested_price_aed: sug.price,
+      suggested_reason: sug.reason,
+      keep_in_store: sug.keepInStore,
+      popular: sug.popular,
+      popular_reason: sug.popular ? sug.popularReason : null,
+    });
+  } catch (err) {
+    console.error(`[books/generate] pricing failed for ${id}:`, err);
   }
 
   const { error: upErr } = await booksDb().from('book_items').update(update).eq('id', id);
