@@ -1048,6 +1048,8 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
         {saving ? 'SAVING…' : 'SAVE SETTINGS'}
       </button>
 
+      <ExportSection onError={setErr} onAuthError={onAuthError} />
+
       <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
         <h2 className="font-heading">TEST AN ISBN</h2>
         <p className="text-xs text-gray-500">Runs the real lookup + price rules. Saves nothing. One ISBN per line; text after the ISBN is ignored.</p>
@@ -1109,5 +1111,66 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
         )}
       </section>
     </div>
+  );
+}
+
+// ── Download data (CSV, opens in Excel / Google Sheets) ──
+
+const EXPORTS: Array<{ type: string; label: string; hint: string }> = [
+  { type: 'books', label: 'All books', hint: 'Every book, every status (live, sold, pending, removed) with all details' },
+  { type: 'orders', label: 'All orders', hint: 'One row per order — customer, delivery, fee, total, status' },
+  { type: 'order_items', label: 'Books in orders', hint: 'One row per book ordered — what sells, where, at what price' },
+  { type: 'activity', label: 'Activity log', hint: 'Uploads, approvals, sales — who did what, when' },
+];
+
+function ExportSection({ onError, onAuthError }: { onError: (m: string) => void; onAuthError: () => void }) {
+  const [busy, setBusy] = useState('');
+  const download = async (type: string) => {
+    setBusy(type);
+    try {
+      // Fetch with the admin token (a plain link can't send it), then save.
+      const token = getToken();
+      const res = await fetch(`/api/admin/books/export?type=${type}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: 'no-store',
+      });
+      if (res.status === 401) {
+        sessionStorage.removeItem(SESSION_KEY);
+        onAuthError();
+        return;
+      }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Download failed (${res.status})`);
+      const blob = await res.blob();
+      const name = res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? `faisal-books-${type}.csv`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      onError((e as Error).message);
+    }
+    setBusy('');
+  };
+  return (
+    <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+      <h2 className="font-heading">DOWNLOAD DATA (EXCEL / CSV)</h2>
+      <div className="grid sm:grid-cols-2 gap-2">
+        {EXPORTS.map((x) => (
+          <button
+            key={x.type}
+            onClick={() => download(x.type)}
+            disabled={!!busy}
+            className="text-left rounded-lg border-2 border-gray-200 hover:border-black p-3 disabled:opacity-40"
+          >
+            <span className="font-bold block">{busy === x.type ? 'Preparing…' : `⬇ ${x.label}`}</span>
+            <span className="text-xs text-gray-500">{x.hint}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
