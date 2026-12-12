@@ -9,8 +9,8 @@ import { notFound } from 'next/navigation';
 import { cache } from 'react';
 import { unstable_noStore as noStore } from 'next/cache';
 import BookDetailClient from './book-detail-client';
-import { booksDb } from '@/lib/books-server';
-import { booksPublicDb, releaseExpiredBookHolds } from '@/lib/books-server';
+import { booksDb, booksPublicDb, getBookSettings, releaseExpiredBookHolds } from '@/lib/books-server';
+import { buildBookSchema } from '@/lib/book-schema';
 import {
   BOOK_CARD_COLUMNS,
   BOOK_KEYWORDS,
@@ -66,52 +66,6 @@ const getGoneBook = cache(async (slug: string): Promise<GoneBook | null> => {
     .maybeSingle();
   return (data as unknown as GoneBook) ?? null;
 });
-
-/**
- * Book + Product JSON-LD (Merchant Center pulls books from this). Book for
- * the bibliographic facts, Product/Offer for price + availability. GTIN-13
- * of a book is its ISBN-13. Brand = publisher, else author (Google wants a
- * brand or GTIN; we send both when we have them).
- */
-function buildBookSchema(book: PublicBook, inStock: boolean): Record<string, unknown> {
-  const url = `${BASE_URL}/books/${book.published_slug}`;
-  const images = [book.worker_photo_front_url, book.worker_photo_back_url, book.worker_photo_3_url]
-    .map((u) => bookPhotoUrl(u, 1200))
-    .filter((u): u is string => !!u);
-  const brand = book.published_publisher ?? book.published_author;
-  return {
-    '@context': 'https://schema.org',
-    '@type': ['Book', 'Product'],
-    '@id': url,
-    name: book.published_title,
-    url,
-    image: images,
-    description: book.published_summary ?? undefined,
-    sku: book.id,
-    ...(brand && { brand: { '@type': 'Brand', name: brand } }),
-    ...(book.published_author && { author: { '@type': 'Person', name: book.published_author } }),
-    ...(book.published_isbn_13 && { isbn: book.published_isbn_13, gtin13: book.published_isbn_13 }),
-    ...(book.published_page_count && { numberOfPages: book.published_page_count }),
-    ...(book.published_language && { inLanguage: book.published_language }),
-    ...(book.published_publisher && { publisher: { '@type': 'Organization', name: book.published_publisher } }),
-    ...(book.published_published_date && { datePublished: book.published_published_date }),
-    ...(book.published_format && {
-      bookFormat: /hard/i.test(book.published_format) ? 'https://schema.org/Hardcover' : 'https://schema.org/Paperback',
-    }),
-    ...(book.published_category && { category: book.published_category }),
-    ...(book.published_categories?.length && { genre: book.published_categories }),
-    offers: {
-      '@type': 'Offer',
-      url,
-      price: book.published_price_aed,
-      priceCurrency: 'AED',
-      // Held (reserved in a 12h order) and sold copies are out of stock.
-      availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
-      itemCondition: book.published_condition_grade === 'New' ? 'https://schema.org/NewCondition' : 'https://schema.org/UsedCondition',
-      seller: { '@type': 'Organization', name: 'Bufaisal', legalName: 'Bu Faisal General Trading LLC' },
-    },
-  };
-}
 
 async function getRelated(book: PublicBook): Promise<{ byAuthor: PublicBook[]; inCategory: PublicBook[] }> {
   const supabase = anon();
@@ -205,14 +159,14 @@ export default async function BookPage({ params }: Props) {
     return (
       <>
         {/* OutOfStock so Google / Merchant Center drop the offer, not just the page. */}
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: escapeJsonLd(buildBookSchema(gone, false)) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: escapeJsonLd(buildBookSchema(gone, false, (await getBookSettings()).delivery)) }} />
         <BookDetailClient book={gone} byAuthor={related.byAuthor} inCategory={related.inCategory} unavailable />
       </>
     );
   }
   const related = await getRelated(book);
 
-  const schema = buildBookSchema(book, true);
+  const schema = buildBookSchema(book, true, (await getBookSettings()).delivery);
   const cat = getBookCategoryByName(book.published_category);
 
   const breadcrumb = {
