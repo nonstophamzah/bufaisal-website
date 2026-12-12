@@ -169,11 +169,15 @@ export async function getBookSettings(): Promise<BookSettings> {
 
 const DAY_MS = 86_400_000;
 
-export async function lookupIsbnCached(rawIsbn: string | null | undefined): Promise<BookLookupResult | null> {
+export async function lookupIsbnCached(
+  rawIsbn: string | null | undefined,
+  opts: { refresh?: boolean } = {}
+): Promise<BookLookupResult | null> {
   const isbn = normalizeIsbn(rawIsbn);
   if (!isbn) return null;
   const db = booksDb();
-  try {
+  // refresh: skip the cached copy and overwrite it (admin test tool).
+  if (!opts.refresh) try {
     const { data: row } = await db.from('book_isbn_cache').select('found, complete, data, fetched_at').eq('isbn', isbn).maybeSingle();
     if (row) {
       const age = Date.now() - new Date(row.fetched_at as string).getTime();

@@ -952,7 +952,7 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
         '',
         ...rows.map((r) =>
           r.found
-            ? `${r.isbn} | ${r.title}${r.author ? ` — ${r.author}` : ''} | ${r.format ?? 'format ?'} | ${r.publishedDate ?? 'date ?'} | lang ${r.language ?? '?'} | type ${r.kind}\n` +
+            ? `${r.isbn} | ${r.title}${r.author ? ` — ${r.author}` : ''} | ${r.format ?? 'format ?'} | ${r.publishedDate ?? 'date ?'} | lang ${r.language ?? '?'} | type ${r.kind} | source ${r.source ?? '?'}\n` +
               `   Google ratings: ${r.googleRatings ?? '—'} | OL want-to-read: ${r.wantToRead ?? '—'} | list price AED: ${r.listPriceAed ?? '—'}\n` +
               `   Suggested now: ${r.keepInStore ? 'KEEP IN STORE' : `AED ${r.suggestedNow}`} (${r.reasonNow})\n` +
               `   Popular at these thresholds: ${r.wouldBePopular ? `YES (${r.popularReason})` : 'no'} → price if popularity ON: ${r.suggestedIfPopularOn ?? 'keep in store'}`

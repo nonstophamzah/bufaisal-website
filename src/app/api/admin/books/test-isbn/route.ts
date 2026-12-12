@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
 
   const results = await Promise.all(
     isbns.map(async (isbn) => {
-      const found = await lookupIsbnCached(isbn);
+      const found = await lookupIsbnCached(isbn, { refresh: true }); // always live, refreshes the cache
       if (!found) return { isbn, found: false };
       const facts: BookFacts = {
         condition,
