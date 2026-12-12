@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
         categories: [],
         lookupCategories: found.categories,
         title: found.title,
+        publisher: found.publisher,
         publishedDate: found.publishedDate,
         pageCount: found.pageCount,
         language: found.language,

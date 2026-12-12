@@ -55,6 +55,7 @@ export async function POST(request: NextRequest) {
           format: found.format,
           lookupCategories: found.categories,
           title: found.title,
+          publisher: found.publisher,
           publishedDate: found.publishedDate,
           pageCount: found.pageCount,
           language: found.language,

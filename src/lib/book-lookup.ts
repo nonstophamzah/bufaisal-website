@@ -211,9 +211,21 @@ export async function lookupIsbn(rawIsbn: string | null | undefined, ctx: Lookup
   ]);
   const base = google ?? (await lookupOpenLibrary(isbn, ctx));
   if (!base) return null;
+  // Open Library sometimes links an edition to a near-empty work record
+  // (Rich Dad Poor Dad: 4 want-to-reads — test report 2026-12-13). Cross-check
+  // with a title + author search and keep the higher count. Author is
+  // required so a common title can't borrow another book's popularity.
+  let wantToRead = extras?.wantToRead ?? base.wantToRead;
+  const author = base.authors[0];
+  if (base.title && author) {
+    const q = `title=${encodeURIComponent(base.title)}&author=${encodeURIComponent(author)}`;
+    const found = (await getJson(`https://openlibrary.org/search.json?${q}&fields=want_to_read_count&limit=5`, ctx)) as any;
+    const counts: number[] = (found?.docs ?? []).map((d: any) => d?.want_to_read_count).filter((n: unknown) => typeof n === 'number');
+    if (counts.length) wantToRead = Math.max(wantToRead ?? 0, ...counts);
+  }
   return {
     ...base,
-    wantToRead: extras?.wantToRead ?? base.wantToRead,
+    wantToRead,
     format: extras?.format ?? base.format,
     pageCount: base.pageCount ?? extras?.pageCount ?? null,
     publishedDate: base.publishedDate ?? extras?.publishDate ?? null,

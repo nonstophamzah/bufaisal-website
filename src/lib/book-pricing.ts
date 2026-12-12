@@ -30,6 +30,8 @@ export interface BookFacts {
   /** Raw subject strings from Google Books / Open Library. */
   lookupCategories: string[];
   title: string | null;
+  /** Publisher (from the lookup) — used to spot textbooks. */
+  publisher?: string | null;
   publishedDate: string | null;
   pageCount: number | null;
   language: string | null;
@@ -91,12 +93,24 @@ export function bookAgeYears(publishedDate: string | null, now = new Date()): nu
 
 const ARABIC_RE = /[؀-ۿ]/;
 
+const ACADEMIC_PUBLISHER_RE =
+  /pearson|mcgraw|wiley|cengage|elsevier|benjamin[\s-]*cummings|prentice[\s-]*hall|addison[\s-]*wesley|wolters|kluwer|jones (&|and) bartlett|saunders|thieme|mosby|lippincott|w\. ?h\. ?freeman|sinauer|garland science|cambridge university press|oxford university press|springer/i;
+
 export function detectKind(f: BookFacts): BookKind {
   const cats = f.categories;
   const subj = f.lookupCategories.join(' | ');
   const title = f.title ?? '';
   if (/encyclop|reader'?s digest|condensed books?|\bmagazine\b/i.test(title) || /encyclop/i.test(subj)) return 'reference';
   if (cats.includes('Textbooks & Education') || /textbook|study aids/i.test(subj)) return 'textbook';
+  // Academic publisher + a big book or an "Nth edition" → textbook. Google
+  // files most textbooks under plain subjects ("Science"), so the category
+  // alone misses them (test report 2026-12-13: Campbell Biology).
+  if (
+    ACADEMIC_PUBLISHER_RE.test(f.publisher ?? '') &&
+    ((f.pageCount ?? 0) >= 500 || /\b\d+(st|nd|rd|th) ed(ition)?\b/i.test(title))
+  ) {
+    return 'textbook';
+  }
   if (/computers?|technology|programming/i.test(subj) || /\b(python|javascript|java|excel|windows \d|microsoft|programming|c\+\+|sql)\b/i.test(title)) return 'tech';
   if (/\btravel\b/i.test(subj) || /lonely planet|rough guide|travel guide|fodor'?s|dk eyewitness/i.test(title)) return 'travel';
   if (cats.includes("Children's Books") || /juvenile (fiction|nonfiction)/i.test(subj)) {
@@ -266,6 +280,7 @@ export function factsFromBookRow(row: any, now?: Date): BookFacts {
     categories: cats,
     lookupCategories: row.lookup_categories ?? [],
     title: row.admin_title ?? row.ai_title ?? row.lookup_title ?? null,
+    publisher: row.lookup_publisher ?? null,
     publishedDate: row.lookup_published_date ?? null,
     pageCount: row.lookup_page_count ?? null,
     language: row.ai_language ?? row.lookup_language ?? null,

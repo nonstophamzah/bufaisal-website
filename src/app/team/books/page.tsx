@@ -30,6 +30,7 @@ interface LookupFacts {
   format: string | null;
   lookupCategories: string[];
   title: string | null;
+  publisher?: string | null;
   publishedDate: string | null;
   pageCount: number | null;
   language: string | null;
@@ -302,6 +303,7 @@ export default function TeamBooksPage() {
       categories: [] as string[],
       lookupCategories: facts?.lookupCategories ?? [],
       title: facts?.title ?? bookPreview?.title ?? null,
+      publisher: facts?.publisher ?? null,
       publishedDate: facts?.publishedDate ?? null,
       pageCount: facts?.pageCount ?? null,
       language: facts?.language ?? null,

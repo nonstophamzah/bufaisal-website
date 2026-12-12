@@ -46,6 +46,14 @@ describe('suggestBookPrice — spec "done when"', () => {
     expect(suggestBookPrice(base({ categories: ['Textbooks & Education'], publishedDate: '2023', listPriceAed: 200 })).price).toBe(40); // 30% = 60, capped at 40
     expect(suggestBookPrice(base({ categories: ['Textbooks & Education'], publishedDate: '2023', listPriceAed: 100 })).price).toBe(30);
   });
+  it('academic publisher + big book → textbook (Campbell Biology, 2011 → keep in store)', () => {
+    const s = suggestBookPrice(base({ title: 'Campbell Biology', publisher: 'Benjamin Cummings', pageCount: 1464, publishedDate: '2011', lookupCategories: ['Science'] }));
+    expect(s.kind).toBe('textbook');
+    expect(s.keepInStore).toBe(true);
+  });
+  it('a normal novel from Oxford UP stays general', () => {
+    expect(suggestBookPrice(base({ publisher: 'Oxford University Press', pageCount: 240 })).kind).toBe('general');
+  });
   it('unknown publication date never triggers keep-in-store', () => {
     expect(suggestBookPrice(base({ categories: ['Textbooks & Education'], publishedDate: null })).keepInStore).toBe(false);
   });
