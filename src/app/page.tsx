@@ -6,6 +6,7 @@ import { CATEGORY_SLUG_MAP, SHOP_PAGE_SIZE, resolveCategorySlug } from '@/lib/co
 import ShopClient from './shop/shop-client';
 import Navbar from '@/components/Navbar';
 import BooksBanner from '@/components/BooksBanner';
+import { booksPublicDb } from '@/lib/books-server';
 import Footer from '@/components/Footer';
 import WhatsAppFloat from '@/components/WhatsAppFloat';
 import { LOCAL_BUSINESS_SCHEMAS } from '@/lib/local-business-schema';
@@ -280,10 +281,25 @@ async function getItems(
   return { items, hasMore };
 }
 
+// The homepage books banner only shows once /books has real stock, so it
+// never sends shoppers to an empty page. Count is a cheap head query; any
+// error hides the banner (fail closed — the banner is optional).
+const BOOKS_BANNER_MIN = 20;
+async function booksBannerReady(): Promise<boolean> {
+  try {
+    const db = booksPublicDb();
+    if (!db) return false;
+    const { count, error } = await db.from('book_items').select('id', { count: 'exact', head: true }).eq('status', 'published');
+    return !error && (count ?? 0) >= BOOKS_BANNER_MIN;
+  } catch {
+    return false;
+  }
+}
+
 export default async function HomePage({ searchParams }: Props) {
   const { category, q, page } = await searchParams;
   const pageNum = Math.max(1, parseInt(page ?? '1', 10) || 1);
-  const { items, hasMore } = await getItems(category, q, pageNum);
+  const [{ items, hasMore }, showBooksBanner] = await Promise.all([getItems(category, q, pageNum), booksBannerReady()]);
 
   const faqSchema = {
     '@context': 'https://schema.org',
@@ -332,7 +348,7 @@ export default async function HomePage({ searchParams }: Props) {
             initialCategory={category || ''}
             initialHasMore={hasMore}
             basePath="/"
-            topBanner={<BooksBanner />}
+            topBanner={showBooksBanner ? <BooksBanner /> : undefined}
           />
         </Suspense>
       </main>
