@@ -12,6 +12,8 @@ const MAPS_URL = 'https://maps.google.com/?q=Bu+Faisal+General+Trading+Ajman';
  * variant='books' swaps the furniture delivery copy for book-shop copy
  * (all UAE, delivery after order confirmation). Default is unchanged.
  */
+import { BOOKS_INSTAGRAM_HANDLE, BOOKS_INSTAGRAM_URL } from '@/lib/books';
+
 export default function Footer({ variant = 'default' }: { variant?: 'default' | 'books' }) {
   const books = variant === 'books';
   const { t } = useLang();
@@ -36,10 +38,15 @@ export default function Footer({ variant = 'default' }: { variant?: 'default' | 
                     'أكبر سوق للمستعمل في الإمارات. نخدم العائلات منذ 2009 — توصيل في دبي وعجمان والشارقة.'
                   )}
             </p>
+            {books && (
+              <a href={BOOKS_INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" className="block text-sm font-bold text-yellow mb-3 hover:underline">
+                {t('Follow', 'تابعنا')} {BOOKS_INSTAGRAM_HANDLE} {t('on Instagram', 'على إنستغرام')}
+              </a>
+            )}
             {/* Social icons */}
             <div className="flex items-center gap-3">
               <a
-                href="https://www.instagram.com/bufaisal.ae"
+                href={books ? BOOKS_INSTAGRAM_URL : 'https://www.instagram.com/bufaisal.ae'}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-white hover:text-yellow transition-colors"

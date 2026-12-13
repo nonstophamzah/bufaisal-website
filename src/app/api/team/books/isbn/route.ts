@@ -12,6 +12,7 @@ import { verifyOrigin } from '@/lib/verify-origin';
 import { verifyShopSessionToken } from '@/lib/shop-session';
 import { readIsbnFromPhoto } from '@/lib/book-generate';
 import { getBookSettings, lookupIsbnCached } from '@/lib/books-server';
+import { widelyKnownCached } from '@/lib/book-ai';
 import { isValidIsbn, normalizeIsbn } from '@/lib/books';
 
 export const dynamic = 'force-dynamic';
@@ -44,6 +45,8 @@ export async function POST(request: NextRequest) {
   if (!isbn) return NextResponse.json({ isbn: null });
 
   const [found, settings] = await Promise.all([lookupIsbnCached(isbn), getBookSettings()]);
+  // AI "widely known" verdict (cached per ISBN) so the Popular banner can show on the upload screen.
+  const wk = found?.title ? await widelyKnownCached(isbn, found.title, found.authors?.[0] ?? null) : null;
   return NextResponse.json({
     isbn,
     title: found?.title ?? null,
@@ -62,6 +65,8 @@ export async function POST(request: NextRequest) {
           listPriceAed: found.listPriceAed,
           googleRatings: found.googleRatings,
           wantToRead: found.wantToRead,
+          aiPopular: wk?.widelyKnown ?? null,
+          aiPopularReason: wk?.reason ?? null,
         }
       : null,
     pricing: settings.pricing,

@@ -19,7 +19,7 @@ export interface PricingSettings {
 
 export const DEFAULT_PRICING_SETTINGS: PricingSettings = {
   maxWithoutApproval: 40,
-  popular: { enabled: false, minGoogleRatings: 1000, minWantToRead: 500 },
+  popular: { enabled: false, minGoogleRatings: 1000, minWantToRead: 100 },
 };
 
 export interface BookFacts {
@@ -39,6 +39,9 @@ export interface BookFacts {
   listPriceAed: number | null;
   googleRatings: number | null;
   wantToRead: number | null;
+  /** AI "widely known, in-demand title" verdict (book-ai.ts). null = not checked. */
+  aiPopular?: boolean | null;
+  aiPopularReason?: string | null;
   /** AI saw damage (possible_damage flag). */
   damaged?: boolean;
   now?: Date;
@@ -123,15 +126,22 @@ export function detectKind(f: BookFacts): BookKind {
   return 'general';
 }
 
+/**
+ * Popular = Open Library want-to-read >= threshold OR Google ratings >=
+ * threshold OR the AI says the title is widely known (2026-12-13). The
+ * reason names which signal(s) triggered it. Arabic / regional books have no
+ * catalogue popularity data, so only the AI signal can flag them.
+ */
 function popularity(f: BookFacts, s: PricingSettings, isArabic: boolean) {
-  // Arabic / regional books rarely have data — never auto-popular (spec §6).
-  if (isArabic) return { would: false, reason: null as string | null };
-  const g = f.googleRatings ?? 0;
-  const w = f.wantToRead ?? 0;
   const parts: string[] = [];
-  if (g >= s.popular.minGoogleRatings) parts.push(`${fmt(g)} Google ratings`);
-  if (w >= s.popular.minWantToRead) parts.push(`${fmt(w)} Open Library want-to-reads`);
-  return { would: parts.length > 0, reason: parts.length ? parts.join(', ') : null };
+  if (!isArabic) {
+    const g = f.googleRatings ?? 0;
+    const w = f.wantToRead ?? 0;
+    if (w >= s.popular.minWantToRead) parts.push(`Open Library: ${fmt(w)} want-to-reads`);
+    if (g >= s.popular.minGoogleRatings) parts.push(`Google: ${fmt(g)} ratings`);
+  }
+  if (f.aiPopular === true) parts.push(`AI: ${f.aiPopularReason || 'widely known title'}`);
+  return { would: parts.length > 0, reason: parts.length ? parts.join(' + ') : null };
 }
 
 const GRADE_WORD: Record<string, string> = { New: 'New / sealed', Excellent: 'Excellent', Good: 'Good', Fair: 'Fair' };
@@ -287,6 +297,8 @@ export function factsFromBookRow(row: any, now?: Date): BookFacts {
     listPriceAed: row.worker_list_price_aed ?? (row.lookup_list_price_aed != null ? Number(row.lookup_list_price_aed) : null),
     googleRatings: row.lookup_ratings_count ?? null,
     wantToRead: row.lookup_want_to_read ?? null,
+    aiPopular: row.ai_popular ?? null,
+    aiPopularReason: row.ai_popular_reason ?? null,
     damaged: Array.isArray(row.ai_flags) && row.ai_flags.includes('possible_damage'),
     now,
   };

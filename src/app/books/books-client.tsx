@@ -7,6 +7,7 @@ import { MessageCircle, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useLang } from '@/lib/lang';
 import BookCard from './book-card';
 import {
+  BOOKS_INSTAGRAM_HANDLE,
   BOOKS_INSTAGRAM_URL,
   BOOKS_PAGE_SIZE,
   BOOKS_WHATSAPP_NUMBER,
@@ -93,7 +94,10 @@ export default function BooksClient({ books, total, page, filters, counts, shelv
           {cat ? (isAr ? cat.nameAr : `Used ${cat.name}`) : t('Used Books', 'كتب مستعملة')}
         </h1>
         <p className="text-sm text-gray-600 mt-1">
-          {t('Delivery across the UAE · Pickup in Ajman', 'توصيل لكل الإمارات · استلام من عجمان')}
+          {t('Delivery across the UAE · Pickup in Ajman', 'توصيل لكل الإمارات · استلام من عجمان')} ·{' '}
+          <a href={BOOKS_INSTAGRAM_URL} target="_blank" rel="noopener noreferrer" className="font-bold text-black underline">
+            {BOOKS_INSTAGRAM_HANDLE}
+          </a>
         </p>
 
         {/* Search */}

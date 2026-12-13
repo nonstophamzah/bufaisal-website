@@ -25,7 +25,8 @@ export const BOOK_PRICE_TIERS = [10, 15, 20, 25, 30, 35, 40] as const;
  * Instagram link for the books empty state. Points at the main Bufaisal
  * account until the separate books account exists — swap the URL here.
  */
-export const BOOKS_INSTAGRAM_URL = 'https://www.instagram.com/bufaisal.ae';
+export const BOOKS_INSTAGRAM_URL = 'https://www.instagram.com/bufaisal.books';
+export const BOOKS_INSTAGRAM_HANDLE = '@bufaisal.books';
 
 /** Same WhatsApp number as furniture (decided 2026-12-10). */
 export const BOOKS_WHATSAPP_NUMBER = '971585932499';
@@ -203,6 +204,8 @@ export interface BookItem extends Record<string, unknown> {
   popular?: boolean | null;
   popular_reason?: string | null;
   admin_popular?: boolean | null;
+  ai_popular?: boolean | null;
+  ai_popular_reason?: string | null;
   published_popular?: boolean | null;
   admin_removed_reason?: string | null;
   worker_photo_front_url: string;

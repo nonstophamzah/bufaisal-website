@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import imageCompression from 'browser-image-compression';
 import { BookOpen, Camera, Check, Loader2, LogOut, X } from 'lucide-react';
+import CameraSheet from './camera-sheet';
 import { BOOK_GRADES, BOOK_PRICE_TIERS, bookGradeLabel, cleanShelfLocation, isValidIsbn, normalizeIsbn, type BookGrade } from '@/lib/books';
 import {
   DEFAULT_PRICING_SETTINGS,
@@ -37,6 +38,8 @@ interface LookupFacts {
   listPriceAed: number | null;
   googleRatings: number | null;
   wantToRead: number | null;
+  aiPopular?: boolean | null;
+  aiPopularReason?: string | null;
 }
 
 const SHELF_KEY = 'bufaisal_books_last_shelf';
@@ -87,6 +90,14 @@ export default function TeamBooksPage() {
   const [isbnBusy, setIsbnBusy] = useState(false);
   const [bookPreview, setBookPreview] = useState<{ title: string | null; author: string | null; found: boolean } | null>(null);
   const [isbn, setIsbn] = useState('');
+  const isbnValueRef = useRef('');
+  isbnValueRef.current = isbn;
+  // In-page camera (2026-12-13): which photo it's taking, or null = closed.
+  const [cameraSlot, setCameraSlot] = useState<Slot | null>(null);
+  const nativeInputRef = useRef<HTMLInputElement>(null);
+  const nativeSlotRef = useRef<Slot>('back');
+  // Price tiers only; the free-text box appears after tapping "Custom".
+  const [customPrice, setCustomPrice] = useState(false);
   const [isbnSource, setIsbnSource] = useState<'' | 'scanned' | 'ai' | 'typed'>('');
   const [grade, setGrade] = useState<BookGrade | ''>('');
   const [price, setPrice] = useState('');
@@ -233,11 +244,9 @@ export default function TeamBooksPage() {
   }, [isbn, isbnSource, previewIsbn]);
 
   // Photos are PERMANENT once uploaded (same rule as furniture — never
-  // auto-delete from Cloudinary).
-  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>, slot: Slot) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  // auto-delete from Cloudinary). `compress` is false for in-page camera
+  // shots: they're already 1600px JPEGs.
+  const uploadPhoto = async (slot: Slot, photo: Blob, compress: boolean) => {
     setError('');
     setSuccess(false);
     setUploading((u) => ({ ...u, [slot]: true }));
@@ -245,11 +254,14 @@ export default function TeamBooksPage() {
     // Show the photo instantly; the upload carries on behind it.
     setPreviews((p) => {
       if (p[slot]) URL.revokeObjectURL(p[slot]);
-      return { ...p, [slot]: URL.createObjectURL(file) };
+      return { ...p, [slot]: URL.createObjectURL(photo) };
     });
 
-    // On-device barcode read (Android Chrome) runs alongside the upload.
-    const onDevice = slot === 'back' && !normalizeIsbn(isbn) ? detectIsbnOnDevice(file) : Promise.resolve(null);
+    // Picked file (not live-scanned): try the on-device barcode reader.
+    const onDevice =
+      slot === 'back' && compress && !normalizeIsbn(isbnValueRef.current) && photo instanceof File
+        ? detectIsbnOnDevice(photo)
+        : Promise.resolve(null);
     void onDevice.then((found) => {
       if (found) {
         setIsbn((cur) => cur || found);
@@ -257,21 +269,23 @@ export default function TeamBooksPage() {
       }
     });
 
-    let payload: Blob = file;
-    try {
-      payload = await imageCompression(file, {
-        maxSizeMB: 0.3, // ~300 KB (scale spec 2026-12-13)
-        maxWidthOrHeight: 1600,
-        useWebWorker: true,
-        fileType: 'image/jpeg',
-        libURL: '/browser-image-compression.js',
-      });
-    } catch {
-      payload = file;
+    let payload: Blob = photo;
+    if (compress || photo.size > 450_000) {
+      try {
+        payload = await imageCompression(photo as File, {
+          maxSizeMB: 0.3, // ~300 KB (scale spec 2026-12-13)
+          maxWidthOrHeight: 1600,
+          useWebWorker: true,
+          fileType: 'image/jpeg',
+          libURL: '/browser-image-compression.js',
+        });
+      } catch {
+        payload = photo;
+      }
     }
 
     const form = new FormData();
-    form.append('file', payload);
+    form.append('file', payload, `${slot}.jpg`);
     form.append('upload_preset', 'bufaisal_unsigned');
     try {
       const res = await fetch(
@@ -281,8 +295,11 @@ export default function TeamBooksPage() {
       const data = await res.json();
       if (data.secure_url) {
         setPhotos((p) => ({ ...p, [slot]: data.secure_url }));
-        // No ISBN from the phone? Have the AI read it off the photo now.
-        if (slot === 'back' && !(await onDevice)) void previewIsbn({ photo_url: data.secure_url });
+        // Still no ISBN (sticker over the barcode, bad light)? Have the AI
+        // read the printed number off the photo.
+        if (slot === 'back' && !(await onDevice) && !normalizeIsbn(isbnValueRef.current)) {
+          void previewIsbn({ photo_url: data.secure_url });
+        }
       } else {
         setError('Photo upload failed. Retake that photo.');
       }
@@ -290,6 +307,31 @@ export default function TeamBooksPage() {
       setError('Photo upload failed. Check internet and retake that photo.');
     }
     setUploading((u) => ({ ...u, [slot]: false }));
+  };
+
+  // Phone's own camera / picker (fallback from the in-page camera).
+  const openNative = (slot: Slot) => {
+    nativeSlotRef.current = slot;
+    setCameraSlot(null);
+    nativeInputRef.current?.click();
+  };
+  const handleNativeFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void uploadPhoto(nativeSlotRef.current, file, true);
+  };
+
+  // In-page camera: after the back cover go straight to the front; after the
+  // front, close. The worker shoots both covers without leaving the camera.
+  const onCameraCapture = (slot: Slot, photo: Blob) => {
+    void uploadPhoto(slot, photo, false);
+    if (slot === 'back') setCameraSlot(photos.front || previews.front ? null : 'front');
+    else setCameraSlot(null);
+  };
+  const onLiveIsbn = (found: string) => {
+    if (normalizeIsbn(isbnValueRef.current)) return;
+    setIsbn(found);
+    setIsbnSource('scanned'); // the typed/scanned effect looks it up at once
   };
 
   const listNum = Number(listPrice);
@@ -310,6 +352,8 @@ export default function TeamBooksPage() {
       listPriceAed: listValid ? listNum : facts?.listPriceAed ?? null,
       googleRatings: facts?.googleRatings ?? null,
       wantToRead: facts?.wantToRead ?? null,
+      aiPopular: facts?.aiPopular ?? null,
+      aiPopularReason: facts?.aiPopularReason ?? null,
     };
     const sug = suggestBookPrice(f, pricing);
     return { ...sug, facts: f };
@@ -332,6 +376,27 @@ export default function TeamBooksPage() {
     !(grade === 'New' && !listValid) &&
     !!photos.back && !!photos.front && !!grade && priceValid && !isbnInvalid && !anyUploading && !submitting;
 
+  // Why Save is greyed out — shown on the button itself.
+  const missingStep = !photos.back
+    ? uploading.back ? 'uploading back…' : 'add back photo'
+    : !photos.front
+      ? uploading.front ? 'uploading front…' : 'add front photo'
+      : anyUploading
+        ? 'uploading…'
+        : !grade
+          ? 'pick condition'
+          : grade === 'New' && !listValid
+            ? 'add sticker price'
+            : !priceValid
+              ? 'pick price'
+              : !shelfClean
+                ? 'add shelf / box'
+                : suggestion?.keepInStore && !keepOverride
+                  ? 'keep in store'
+                  : isbnInvalid
+                    ? 'fix ISBN'
+                    : '';
+
   const resetForm = () => {
     setPhotos({ back: '', front: '', extra: '' });
     setPreviews((p) => {
@@ -347,6 +412,7 @@ export default function TeamBooksPage() {
     setFormat('');
     setListPrice('');
     setPriceTouched(false);
+    setCustomPrice(false);
     setKeepOverride(false);
     setNote('');
   };
@@ -493,10 +559,13 @@ export default function TeamBooksPage() {
             ) : (
               <span className="absolute bottom-1 inset-x-1 text-[10px] font-bold text-center bg-red-600 text-white rounded py-0.5">Failed — retake</span>
             )}
-            <label className="absolute top-2 right-2 bg-black/70 text-white rounded-full p-1.5 cursor-pointer" aria-label={`Retake ${label}`}>
+            <button
+              onClick={() => setCameraSlot(slot)}
+              className="absolute top-2 right-2 bg-black/70 text-white rounded-full p-1.5"
+              aria-label={`Retake ${label}`}
+            >
               <Camera size={14} />
-              <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handlePhoto(e, slot)} />
-            </label>
+            </button>
             {!uploading[slot] && (
               <button
                 onClick={() => {
@@ -511,11 +580,13 @@ export default function TeamBooksPage() {
             )}
           </div>
         ) : (
-          <label className="flex flex-col items-center justify-center aspect-[3/4] rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 cursor-pointer text-center p-2">
+          <button
+            onClick={() => setCameraSlot(slot)}
+            className="w-full flex flex-col items-center justify-center aspect-[3/4] rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 text-center p-2"
+          >
             <Camera className="text-gray-500" />
             <span className="text-xs text-gray-500 mt-2">{hint}</span>
-            <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handlePhoto(e, slot)} />
-          </label>
+          </button>
         )}
       </div>
     );
@@ -523,11 +594,24 @@ export default function TeamBooksPage() {
 
   return (
     <div className="min-h-screen bg-white pb-32">
+      <input ref={nativeInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleNativeFile} />
+      {cameraSlot && (
+        <CameraSheet
+          slot={cameraSlot}
+          scan={cameraSlot === 'back' && !normalizeIsbn(isbn)}
+          scannedIsbn={isbnSource === 'scanned' ? normalizeIsbn(isbn) : ''}
+          onCapture={onCameraCapture}
+          onIsbn={onLiveIsbn}
+          onNative={openNative}
+          onSlot={setCameraSlot}
+          onClose={() => setCameraSlot(null)}
+        />
+      )}
       <header className="sticky top-0 z-10 bg-black text-white px-4 py-3 flex items-center justify-between">
         <div>
           <p className="font-heading text-lg leading-none">ADD BOOK</p>
           <p className="text-xs text-gray-400 mt-1">
-            {workerName} · Shop {shopLabel}
+            {workerName}
             {todayCount !== null && <> · Books uploaded today: <b className="text-yellow">{todayCount}</b></>}
           </p>
         </div>
@@ -691,28 +775,38 @@ export default function TeamBooksPage() {
                 onClick={() => {
                   setPrice(String(t));
                   setPriceTouched(true);
+                  setCustomPrice(false);
                 }}
-                className={`py-3 rounded-lg font-bold border-2 ${price === String(t) ? 'bg-yellow border-yellow text-black' : 'border-gray-200 text-gray-700'}`}
+                className={`py-3 rounded-lg font-bold border-2 ${!customPrice && price === String(t) ? 'bg-yellow border-yellow text-black' : 'border-gray-200 text-gray-700'}`}
               >
                 {t}
               </button>
             ))}
+            <button
+              onClick={() => {
+                setCustomPrice(true);
+                setPriceTouched(true);
+              }}
+              className={`py-3 rounded-lg font-bold border-2 ${customPrice ? 'bg-yellow border-yellow text-black' : 'border-gray-200 text-gray-700'}`}
+            >
+              Custom
+            </button>
           </div>
-          <input
-            value={price}
-            onChange={(e) => {
-              setPrice(e.target.value.replace(/[^0-9]/g, ''));
-              setPriceTouched(true);
-            }}
-            inputMode="numeric"
-            placeholder="Other price (rare / special books)"
-            className="w-full px-4 py-3 rounded-lg border border-gray-300"
-          />
+          {customPrice && (
+            <input
+              value={price}
+              onChange={(e) => setPrice(e.target.value.replace(/[^0-9]/g, ''))}
+              inputMode="numeric"
+              autoFocus
+              placeholder="Type the price in AED"
+              className="w-full px-4 py-3 rounded-lg border border-gray-300 text-base"
+            />
+          )}
           {suggestion && !suggestion.keepInStore && (
             <p className="text-xs text-gray-600 mt-2">
               💡 Suggested {suggestion.reason}
               {priceTouched && suggestion.price !== priceNum && (
-                <button onClick={() => { setPrice(String(suggestion.price)); setPriceTouched(false); }} className="ml-2 underline font-bold">
+                <button onClick={() => { setPrice(String(suggestion.price)); setPriceTouched(false); setCustomPrice(false); }} className="ml-2 underline font-bold">
                   Use AED {suggestion.price}
                 </button>
               )}
@@ -739,13 +833,13 @@ export default function TeamBooksPage() {
         </div>
       </main>
 
-      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-gray-200 p-4">
+      <div className="fixed bottom-0 inset-x-0 z-20 bg-white border-t border-gray-200 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
           onClick={handleSubmit}
           disabled={!canSubmit}
           className="w-full max-w-lg mx-auto block py-4 rounded-lg bg-black text-yellow font-heading text-lg disabled:opacity-30"
         >
-          {submitting ? 'Saving…' : 'SAVE BOOK'}
+          {submitting ? 'Saving…' : canSubmit ? 'SAVE BOOK' : `SAVE BOOK · ${missingStep}`}
         </button>
       </div>
     </div>

@@ -91,10 +91,20 @@ describe('tiers + popularity', () => {
     const on = suggestBookPrice(f, ON);
     expect(on.price).toBe(20);
     expect(on.reason).toContain('Popular (+1 tier)');
-    expect(on.popularReason).toBe('3,000 Open Library want-to-reads');
+    expect(on.popularReason).toBe('Open Library: 3,000 want-to-reads');
   });
-  it('Arabic books are never auto-popular', () => {
+  it('Arabic books: catalogue numbers ignored, only the AI can flag them', () => {
     expect(suggestBookPrice(base({ language: 'ar', wantToRead: 9000 }), ON).popular).toBe(false);
+    expect(suggestBookPrice(base({ language: 'ar', aiPopular: true, aiPopularReason: 'Arabic classic' }), ON).popular).toBe(true);
+  });
+  it('AI verdict alone makes a book popular (Traction: 85 want-to-reads)', () => {
+    const s = suggestBookPrice(base({ title: 'Traction', wantToRead: 85, aiPopular: true, aiPopularReason: 'Well-known business book' }), ON);
+    expect(s.popular).toBe(true);
+    expect(s.popularReason).toBe('AI: Well-known business book');
+  });
+  it('both signals are named when both trigger', () => {
+    const s = suggestBookPrice(base({ wantToRead: 5000, aiPopular: true, aiPopularReason: 'Bestseller' }), ON);
+    expect(s.popularReason).toBe('Open Library: 5,000 want-to-reads + AI: Bestseller');
   });
   it('never more than 50% of the new price', () => {
     expect(suggestBookPrice(base({ condition: 'Excellent', listPriceAed: 30 })).price).toBe(15);

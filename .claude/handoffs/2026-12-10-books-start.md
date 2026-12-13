@@ -139,3 +139,26 @@ Changes:
   1. Hamzah adds `GOOGLE_BOOKS_API_KEY` in Vercel. Redeploy after he adds it, because env vars only load on deploy.
   2. Re-run the test report, plus one Arabic ISBN.
   3. Switch Popular ON in settings.
+
+## v5 (2026-12-13) — from Hamzah's real 3-book upload test. Migration **030**.
+- **Not-in-catalogue books** (Sunrise on the Reaping, 9780702350306, was saved with no title):
+  - Prompt v3 reads the title/author from the cover and the summary from the back blurb; the summary may be null.
+  - If the write-up still fails, a Haiku `readTitleFromCover()` fills ai_title/ai_author and adds the flag `title_from_cover`.
+  - Approval is now blocked without an **author** too (as well as title and summary).
+- **Popular = Open Library ≥ threshold (default now 100; 030 sets the live row to 100) OR an AI "widely known" verdict.**
+  - The verdict comes from `book-ai.ts checkWidelyKnown`, Haiku, a strict prompt, cached per ISBN in `book_isbn_cache.ai_widely_known*`.
+  - The reason names the trigger: "Open Library: N want-to-reads + AI: …".
+  - Arabic: catalogue numbers are ignored, but the AI can flag.
+  - The verdict also runs in the upload ISBN preview (so the banner shows on upload) and in the test tool.
+- **Re-check books** (admin Settings & test → `action:'recheck'`):
+  - Runs in batches of 8 with an id cursor over pending/published/held books.
+  - Refreshes lookup_*, adds a cover title only when missing (ai_* columns only), re-runs the AI popular check, and recomputes the suggestion + `published_popular` (`admin_popular` wins).
+  - **Never changes a price**; it lists books whose suggestion is now higher.
+- **Upload speed** (`src/app/team/books/camera-sheet.tsx`):
+  - In-page camera via `getUserMedia`, with a live EAN-13 scan: native `BarcodeDetector`, or `@zxing/browser` (dynamic import, iPhone path).
+  - The shutter grabs a 1600px JPEG frame, so there's no iOS "Use Photo" step.
+  - Back → front auto-advance. "Phone camera" falls back to the native picker.
+  - Verified headless with a fake camera feed of a 9780702350306 barcode: ISBN found in 263 ms on the zxing path.
+  - Header no longer shows "Shop A". Price is tiers + "Custom" (the input only appears after Custom). The Save button shows what's missing.
+- **Instagram:** `BOOKS_INSTAGRAM_URL = instagram.com/bufaisal.books`, shown on the books hero line and in the books footer.
+- New dependencies: `@zxing/browser@0.1.5`, `@zxing/library@0.21.3`. These load only inside the camera sheet.

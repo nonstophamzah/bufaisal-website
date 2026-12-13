@@ -13,6 +13,7 @@ import {
 } from '@/lib/book-prompt';
 import { bookPhotoUrl, cleanBookCategories, isValidIsbn, normalizeIsbn } from '@/lib/books';
 import { factsFromBookRow, suggestBookPrice } from '@/lib/book-pricing';
+import { readTitleFromCover, widelyKnownCached } from '@/lib/book-ai';
 
 export interface GenerateResult {
   status: number;
@@ -29,7 +30,7 @@ interface AiListing {
   series_name: string | null;
   series_number: number | null;
   reading_age: string | null;
-  summary: string;
+  summary: string | null;
   seo_title: string;
   meta_description: string;
   confidence: number;
@@ -53,7 +54,8 @@ function validateListing(raw: unknown): AiListing {
   const title = nullableStr(o.title);
   const summary = nullableStr(o.summary, 2000);
   if (!title) throw new Error('missing title');
-  if (!summary) throw new Error('missing summary');
+  // Summary may be null (v3): a book no catalogue knows, with no readable
+  // back-cover blurb. Admin writes one; approval is blocked until then.
   // v2 returns `categories`; tolerate a v1-style single `category` too.
   let categories = cleanBookCategories(o.categories);
   if (categories.length === 0) categories = cleanBookCategories([o.category]);
@@ -244,6 +246,31 @@ export async function generateBook(id: string, opts: { force?: boolean } = {}): 
   } else {
     update.ai_flags = Array.from(new Set([...flags, 'ai_failed']));
     update.ai_confidence = 0;
+  }
+
+  // Title / author fallback from the front cover (2026-12-13): a book no
+  // catalogue knows (e.g. "Sunrise on the Reaping", 9780702350306) used to
+  // be saved with no title when the AI write-up failed. Read the cover so
+  // every book has a title + author for admin; approval still blocks if
+  // either is missing.
+  if ((!update.ai_title || !update.ai_author) && !lookup?.title) {
+    const cover = book.worker_photo_front_url ? await readTitleFromCover(book.worker_photo_front_url) : null;
+    if (cover) {
+      if (!update.ai_title && cover.title) update.ai_title = cover.title;
+      if (!update.ai_subtitle && cover.subtitle) update.ai_subtitle = cover.subtitle;
+      if (!update.ai_author && cover.author) update.ai_author = cover.author;
+      update.ai_flags = Array.from(new Set([...((update.ai_flags as string[]) ?? flags), 'title_from_cover']));
+    }
+  }
+
+  // AI "widely known title" check (cached per ISBN) — one of the two Popular
+  // signals alongside the Open Library count.
+  const titleForCheck = (update.ai_title as string | undefined) ?? lookup?.title ?? null;
+  const authorForCheck = (update.ai_author as string | undefined) ?? lookup?.authors?.[0] ?? null;
+  const wk = await widelyKnownCached(isbn || null, titleForCheck, authorForCheck, { refresh: !!opts.force });
+  if (wk) {
+    update.ai_popular = wk.widelyKnown;
+    update.ai_popular_reason = wk.reason;
   }
 
   // Suggested price + popularity, now that the AI categories are known.

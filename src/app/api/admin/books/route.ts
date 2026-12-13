@@ -31,8 +31,9 @@ import {
   type BookGrade,
   cleanShelfLocation,
 } from '@/lib/books';
-import { getBookSettings, kickoffBookGeneration, releaseExpiredBookHolds, writeBookAudit } from '@/lib/books-server';
-import { detectKind, factsFromBookRow, priceNeedsApproval } from '@/lib/book-pricing';
+import { getBookSettings, kickoffBookGeneration, lookupIsbnCached, releaseExpiredBookHolds, writeBookAudit } from '@/lib/books-server';
+import { readTitleFromCover, widelyKnownCached } from '@/lib/book-ai';
+import { detectKind, factsFromBookRow, priceNeedsApproval, suggestBookPrice } from '@/lib/book-pricing';
 
 export const dynamic = 'force-dynamic';
 // Background lookup + AI runs inside this function via waitUntil().
@@ -43,7 +44,7 @@ export const fetchCache = 'force-no-store';
 const NO_STORE = { 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' };
 const ADMIN_PAGE_SIZE = 50;
 const ADMIN_LIST_COLUMNS =
-  'id,created_at,updated_at,status,worker_id,worker_shop_id,worker_isbn,worker_condition_grade,worker_price_aed,worker_note,worker_photo_front_url,worker_photo_back_url,worker_photo_3_url,lookup_source,lookup_isbn_10,lookup_isbn_13,lookup_title,lookup_subtitle,lookup_authors,lookup_publisher,lookup_published_date,lookup_page_count,lookup_language,lookup_categories,lookup_cover_url,ai_title,ai_subtitle,ai_author,ai_category,ai_format,ai_language,ai_series_name,ai_series_number,ai_reading_age,ai_summary,ai_seo_title,ai_meta_description,ai_slug,ai_confidence,ai_flags,ai_model,ai_completed_at,admin_title,admin_author,admin_category,admin_summary,admin_price_aed,admin_condition_grade,admin_approved_by,admin_approved_at,published_title,published_subtitle,published_author,published_category,published_format,published_language,published_isbn_13,published_isbn_10,published_summary,published_slug,published_cover_url,published_price_aed,published_condition_grade,published_at,sold_at,sold_by,sold_channel,admin_isbn,ai_categories,admin_categories,published_categories,held_until,held_order_id,shelf_location,worker_list_price_aed,worker_format,keep_in_store_override,lookup_format,lookup_list_price_aed,lookup_ratings_count,lookup_want_to_read,suggested_price_aed,suggested_reason,keep_in_store,popular,popular_reason,admin_popular,published_popular,admin_removed_reason';
+  'id,created_at,updated_at,status,worker_id,worker_shop_id,worker_isbn,worker_condition_grade,worker_price_aed,worker_note,worker_photo_front_url,worker_photo_back_url,worker_photo_3_url,lookup_source,lookup_isbn_10,lookup_isbn_13,lookup_title,lookup_subtitle,lookup_authors,lookup_publisher,lookup_published_date,lookup_page_count,lookup_language,lookup_categories,lookup_cover_url,ai_title,ai_subtitle,ai_author,ai_category,ai_format,ai_language,ai_series_name,ai_series_number,ai_reading_age,ai_summary,ai_seo_title,ai_meta_description,ai_slug,ai_confidence,ai_flags,ai_model,ai_completed_at,admin_title,admin_author,admin_category,admin_summary,admin_price_aed,admin_condition_grade,admin_approved_by,admin_approved_at,published_title,published_subtitle,published_author,published_category,published_format,published_language,published_isbn_13,published_isbn_10,published_summary,published_slug,published_cover_url,published_price_aed,published_condition_grade,published_at,sold_at,sold_by,sold_channel,admin_isbn,ai_categories,admin_categories,published_categories,held_until,held_order_id,shelf_location,worker_list_price_aed,worker_format,keep_in_store_override,lookup_format,lookup_list_price_aed,lookup_ratings_count,lookup_want_to_read,suggested_price_aed,suggested_reason,keep_in_store,popular,popular_reason,admin_popular,published_popular,admin_removed_reason,ai_popular,ai_popular_reason';
 
 const STATUSES = ['processing', 'pending', 'published', 'held', 'sold', 'archived'] as const;
 
@@ -152,6 +153,8 @@ function buildPublish(row: any, adminName: string): Record<string, unknown> | { 
   const title = row.admin_title ?? row.ai_title ?? row.lookup_title;
   if (!title) return { error: 'Title is missing — type one before approving.' };
   const author = row.admin_author ?? row.ai_author ?? (row.lookup_authors?.length ? row.lookup_authors.join(', ') : null);
+  // Launch rule (2026-12-13): no book goes live without a title AND author.
+  if (!author) return { error: 'Author is missing — type it in before approving.' };
   const categories: string[] =
     (row.admin_categories?.length ? row.admin_categories : null) ??
     (row.ai_categories?.length ? row.ai_categories : null) ??
@@ -220,6 +223,7 @@ export async function POST(request: NextRequest) {
 
   const body = (await request.json().catch(() => null)) as { action?: string; id?: string; edits?: Edits; after?: string | null } | null;
   if (body?.action === 'approve_all') return approveAll(admin, typeof body.after === 'string' ? body.after : null);
+  if (body?.action === 'recheck') return recheckBooks(admin, typeof body.after === 'string' ? body.after : null);
   if (!body?.action || typeof body.id !== 'string') return json({ error: 'Bad request' }, 400);
 
   const client = db();
@@ -331,6 +335,102 @@ export async function POST(request: NextRequest) {
  * summary and NO warning flags (ISBN unreadable, lookup mismatch, …).
  * Flagged books stay in Pending for a one-by-one look. Added 2026-12-12.
  */
+// ── Re-check books (2026-12-13) ──
+// Re-runs the ISBN lookup (cached), the cover title fix and the AI popularity
+// check on existing books, then recomputes the SUGGESTED price + popularity.
+// NEVER changes a set price (worker/admin/published price) — it only reports
+// books whose suggestion is now higher than their price. Batches of 8 (AI
+// calls); the client loops with `after` like Approve all. Sold/removed books
+// are skipped.
+const RECHECK_BATCH = 8;
+
+async function recheckBooks(admin: string, after: string | null) {
+  const client = db();
+  let sel = client
+    .from('book_items')
+    .select('*')
+    .in('status', ['pending', 'published', 'held'])
+    .order('id', { ascending: true })
+    .limit(RECHECK_BATCH);
+  if (after && /^[0-9a-f-]{36}$/i.test(after)) sel = sel.gt('id', after);
+  const { data: rows, error } = await sel;
+  if (error) return json({ error: error.message }, 500);
+  const settings = await getBookSettings();
+
+  const higher: Array<{ id: string; title: string | null; status: string; price: number; suggested: number; reason: string }> = [];
+  let updated = 0;
+  await Promise.all(
+    (rows ?? []).map(async (row) => {
+      const isbn = row.admin_isbn ?? row.worker_isbn ?? null;
+      const lookup = isbn ? await lookupIsbnCached(isbn) : null;
+      const update: Record<string, unknown> = {};
+      if (lookup) {
+        Object.assign(update, {
+          lookup_source: lookup.source,
+          lookup_title: lookup.title,
+          lookup_subtitle: lookup.subtitle,
+          lookup_authors: lookup.authors,
+          lookup_publisher: lookup.publisher,
+          lookup_published_date: lookup.publishedDate,
+          lookup_page_count: lookup.pageCount,
+          lookup_language: lookup.language,
+          lookup_categories: lookup.categories,
+          lookup_format: lookup.format,
+          lookup_list_price_aed: lookup.listPriceAed,
+          lookup_ratings_count: lookup.googleRatings,
+          lookup_want_to_read: lookup.wantToRead,
+        });
+      }
+      // Title / author from the cover when nothing else has them. Only the
+      // ai_* columns — never admin_* or published_* text.
+      const hasTitle = row.admin_title ?? row.ai_title ?? lookup?.title;
+      const hasAuthor = row.admin_author ?? row.ai_author ?? lookup?.authors?.[0];
+      if ((!hasTitle || !hasAuthor) && row.worker_photo_front_url) {
+        const cover = await readTitleFromCover(row.worker_photo_front_url);
+        if (cover) {
+          if (!row.ai_title && cover.title) update.ai_title = cover.title;
+          if (!row.ai_author && cover.author) update.ai_author = cover.author;
+          if (cover.title || cover.author) {
+            update.ai_flags = Array.from(new Set([...(row.ai_flags ?? []), 'title_from_cover']));
+          }
+        }
+      }
+      const title = row.admin_title ?? (update.ai_title as string | undefined) ?? row.ai_title ?? lookup?.title ?? null;
+      const author = row.admin_author ?? (update.ai_author as string | undefined) ?? row.ai_author ?? lookup?.authors?.[0] ?? null;
+      const wk = await widelyKnownCached(isbn, title, author);
+      if (wk) {
+        update.ai_popular = wk.widelyKnown;
+        update.ai_popular_reason = wk.reason;
+      }
+      const sug = suggestBookPrice(factsFromBookRow({ ...row, ...update }), settings.pricing);
+      Object.assign(update, {
+        suggested_price_aed: sug.price,
+        suggested_reason: sug.reason,
+        keep_in_store: sug.keepInStore,
+        popular: sug.popular,
+        popular_reason: sug.popular ? sug.popularReason : null,
+      });
+      // The live badge follows the new popularity (admin's own toggle wins).
+      if (row.status === 'published' || row.status === 'held') {
+        update.published_popular = row.admin_popular ?? sug.popular;
+      }
+      const { error: upErr } = await client.from('book_items').update(update).eq('id', row.id);
+      if (upErr) {
+        console.error(`[books/recheck] ${row.id}:`, upErr.message);
+        return;
+      }
+      updated++;
+      const price: number = row.status === 'pending' ? row.admin_price_aed ?? row.worker_price_aed : row.published_price_aed ?? row.worker_price_aed;
+      if (sug.price !== null && sug.price > price) {
+        higher.push({ id: row.id, title, status: row.status, price, suggested: sug.price, reason: sug.reason });
+      }
+    })
+  );
+  if (updated) console.log(`[books/recheck] ${admin} re-checked ${updated} book(s)`);
+  const last = rows?.[rows.length - 1]?.id ?? null;
+  return json({ success: true, checked: rows?.length ?? 0, updated, higher, next: (rows?.length ?? 0) === RECHECK_BATCH ? last : null });
+}
+
 // Batches of 40 (scale spec): the client calls again with `after` = the
 // last id it saw until `next` comes back null, so no single request can run
 // into the serverless time limit however many books are pending.

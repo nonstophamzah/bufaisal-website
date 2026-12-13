@@ -307,6 +307,7 @@ const FLAG_TEXT: Record<string, string> = {
   adult_content: 'Possible adult content — check before approving.',
   ai_failed: 'AI write-up failed — tap Regenerate.',
   ai_stuck_in_processing: 'AI timed out — tap Regenerate.',
+  title_from_cover: 'Not in any book catalogue — title and author were read from the cover. Check them, and write a summary if it is empty.',
 };
 
 function PendingCard({
@@ -418,7 +419,7 @@ function PendingCard({
           </span>
           <span className="text-xs text-gray-500">
             {item.popular_reason ? `${item.popular_reason} · ` : ''}
-            Google ratings: {item.lookup_ratings_count ?? '—'} · Open Library want-to-read: {item.lookup_want_to_read ?? '—'}
+            Open Library want-to-read: {item.lookup_want_to_read ?? '—'} · AI: {item.ai_popular === true ? `yes${item.ai_popular_reason ? ` (${item.ai_popular_reason})` : ''}` : item.ai_popular === false ? 'no' : '—'}
             {item.admin_popular !== null && item.admin_popular !== undefined ? ' · set by admin' : ''}
           </span>
           <button
@@ -852,6 +853,8 @@ interface TestRow {
   listPriceAed?: number | null;
   googleRatings?: number | null;
   wantToRead?: number | null;
+  aiPopular?: boolean | null;
+  aiPopularReason?: string | null;
   kind?: string;
   suggestedNow?: number | null;
   reasonNow?: string;
@@ -953,7 +956,7 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
         ...rows.map((r) =>
           r.found
             ? `${r.isbn} | ${r.title}${r.author ? ` — ${r.author}` : ''} | ${r.format ?? 'format ?'} | ${r.publishedDate ?? 'date ?'} | lang ${r.language ?? '?'} | type ${r.kind} | source ${r.source ?? '?'}\n` +
-              `   Google ratings: ${r.googleRatings ?? '—'} | OL want-to-read: ${r.wantToRead ?? '—'} | list price AED: ${r.listPriceAed ?? '—'}\n` +
+              `   OL want-to-read: ${r.wantToRead ?? '—'} | AI widely known: ${r.aiPopular === true ? `YES (${r.aiPopularReason ?? ''})` : r.aiPopular === false ? 'no' : '—'} | list price AED: ${r.listPriceAed ?? '—'}\n` +
               `   Suggested now: ${r.keepInStore ? 'KEEP IN STORE' : `AED ${r.suggestedNow}`} (${r.reasonNow})\n` +
               `   Popular at these thresholds: ${r.wouldBePopular ? `YES (${r.popularReason})` : 'no'} → price if popularity ON: ${r.suggestedIfPopularOn ?? 'keep in store'}`
             : `${r.isbn} | NOT FOUND in Google Books or Open Library`
@@ -1048,6 +1051,8 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
         {saving ? 'SAVING…' : 'SAVE SETTINGS'}
       </button>
 
+      <RecheckSection onError={setErr} onAuthError={onAuthError} />
+
       <ExportSection onError={setErr} onAuthError={onAuthError} />
 
       <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
@@ -1075,7 +1080,7 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
               <thead>
                 <tr className="text-left text-gray-500 border-b">
                   <th className="py-2 pr-2">Book</th>
-                  <th className="pr-2">Google ratings</th>
+                  <th className="pr-2">AI widely known</th>
                   <th className="pr-2">OL want-to-read</th>
                   <th className="pr-2">Suggested now</th>
                   <th className="pr-2">Popular?</th>
@@ -1098,7 +1103,7 @@ function SettingsPanel({ onAuthError, onSaved }: { onAuthError: () => void; onSa
                         <span className="text-red-700">{r.isbn} — not found</span>
                       )}
                     </td>
-                    <td className="pr-2">{r.googleRatings ?? '—'}</td>
+                    <td className="pr-2">{r.aiPopular === true ? `Yes — ${r.aiPopularReason ?? ''}` : r.aiPopular === false ? 'No' : '—'}</td>
                     <td className="pr-2">{r.wantToRead ?? '—'}</td>
                     <td className="pr-2">{r.found ? (r.keepInStore ? <b className="text-red-700">Keep in store</b> : <b>AED {r.suggestedNow}</b>) : ''}<br /><span className="text-gray-500">{r.reasonNow}</span></td>
                     <td className="pr-2">{r.wouldBePopular ? `⭐ ${r.popularReason}` : r.found ? 'no' : ''}</td>
@@ -1171,6 +1176,75 @@ function ExportSection({ onError, onAuthError }: { onError: (m: string) => void;
           </button>
         ))}
       </div>
+    </section>
+  );
+}
+
+// ── Re-check books (2026-12-13) ──
+// Re-runs lookup + cover title fix + AI popularity on every pending / live /
+// reserved book, in batches. Never changes a price; lists books whose
+// suggested price is now higher so a person can decide.
+
+type HigherRow = { id: string; title: string | null; status: string; price: number; suggested: number; reason: string };
+
+function RecheckSection({ onError, onAuthError }: { onError: (m: string) => void; onAuthError: () => void }) {
+  const [running, setRunning] = useState(false);
+  const [checked, setChecked] = useState(0);
+  const [higher, setHigher] = useState<HigherRow[] | null>(null);
+  const run = async () => {
+    if (!window.confirm('Re-check all pending, live and reserved books? Prices will NOT change.')) return;
+    setRunning(true);
+    setChecked(0);
+    setHigher(null);
+    const found: HigherRow[] = [];
+    let after: string | null = null;
+    try {
+      for (let i = 0; i < 1000; i++) {
+        const r: { checked: number; higher: HigherRow[]; next: string | null } = await api('/api/admin/books', {
+          method: 'POST',
+          body: { action: 'recheck', after },
+        });
+        found.push(...r.higher);
+        setChecked((c) => c + r.checked);
+        if (!r.next) break;
+        after = r.next;
+      }
+      setHigher(found);
+    } catch (e) {
+      if ((e as Error).message === 'UNAUTHORIZED') onAuthError();
+      else onError((e as Error).message);
+    }
+    setRunning(false);
+  };
+  return (
+    <section className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+      <h2 className="font-heading">RE-CHECK BOOKS</h2>
+      <p className="text-xs text-gray-500">
+        Updates book data, fixes missing titles from the cover photo, and re-checks Popular for every pending, live and reserved book.
+        Prices are never changed.
+      </p>
+      <button onClick={run} disabled={running} className="px-4 py-2 rounded-lg bg-black text-yellow font-bold disabled:opacity-40">
+        {running ? `Checking… ${checked} done` : 'Re-check books'}
+      </button>
+      {higher && (
+        <div className="text-sm">
+          <p className="font-bold">
+            ✓ {checked} books checked. {higher.length ? `${higher.length} now suggest a higher price:` : 'No book suggests a higher price.'}
+          </p>
+          {higher.length > 0 && (
+            <ul className="mt-2 divide-y border rounded-lg">
+              {higher.map((h) => (
+                <li key={h.id} className="p-2">
+                  <b>{h.title ?? 'Untitled'}</b> <span className="text-gray-500">({h.status})</span>
+                  <br />
+                  Now AED {h.price} → suggested <b>AED {h.suggested}</b>
+                  <span className="text-gray-500"> · {h.reason}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </section>
   );
 }

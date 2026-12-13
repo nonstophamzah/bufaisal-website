@@ -8,6 +8,7 @@ import { unstable_noStore as noStore } from 'next/cache';
 import { rateLimit } from '@/lib/rate-limit';
 import { verifyAdmin } from '@/lib/verify-admin';
 import { getBookSettings, lookupIsbnCached } from '@/lib/books-server';
+import { widelyKnownCached } from '@/lib/book-ai';
 import { normalizeFormat, suggestBookPrice, type BookFacts } from '@/lib/book-pricing';
 import { isValidIsbn, normalizeIsbn } from '@/lib/books';
 
@@ -37,6 +38,7 @@ export async function POST(request: NextRequest) {
     isbns.map(async (isbn) => {
       const found = await lookupIsbnCached(isbn, { refresh: true }); // always live, refreshes the cache
       if (!found) return { isbn, found: false };
+      const wk = await widelyKnownCached(isbn, found.title, found.authors?.[0] ?? null, { refresh: true });
       const facts: BookFacts = {
         condition,
         format: normalizeFormat(found.format),
@@ -50,6 +52,8 @@ export async function POST(request: NextRequest) {
         listPriceAed: found.listPriceAed,
         googleRatings: found.googleRatings,
         wantToRead: found.wantToRead,
+        aiPopular: wk?.widelyKnown ?? null,
+        aiPopularReason: wk?.reason ?? null,
       };
       const now = suggestBookPrice(facts, settings.pricing);
       const ifOn = suggestBookPrice(facts, on);
@@ -67,6 +71,8 @@ export async function POST(request: NextRequest) {
         listPriceAed: found.listPriceAed,
         googleRatings: found.googleRatings,
         wantToRead: found.wantToRead,
+        aiPopular: wk?.widelyKnown ?? null,
+        aiPopularReason: wk?.reason ?? null,
         kind: now.kind,
         suggestedNow: now.price,
         reasonNow: now.reason,
